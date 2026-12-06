@@ -59,13 +59,14 @@ function magnifier(size) {
   return s;
 }
 
-/* The 3x3 grid icon (public/favicon.svg), 24px square. Decorative: the wordmark or nothing next to it says it. */
+/* The 3x3 grid icon (public/favicon.svg), 32px square: it is drawn on a 16-unit grid, so only whole multiples of
+   16px stay crisp. Decorative: the wordmark or nothing next to it says it. */
 function logoMark() {
   const i = el('img', 'logo-mark');
   i.src = '/favicon.svg';
   i.alt = '';
-  i.width = 24;
-  i.height = 24;
+  i.width = 32;
+  i.height = 32;
   i.setAttribute('aria-hidden', 'true');
   return i;
 }

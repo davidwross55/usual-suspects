@@ -52,15 +52,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
 
 /* ---------- homepage ---------- */
-.hnav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 24px 32px; /* 24 + the 24px icon + 24: the same 72px as before the icon */ font: 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.hnav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 20px 32px; /* 20 + the 32px icon + 20: the same 72px as before the icon */ font: 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 .hnav-links { display: flex; gap: 32px; }
 .hnav-links a { color: var(--muted); text-decoration: none; padding-bottom: 3px; border-bottom: 1px solid transparent; }
 .hnav-links a.on { color: var(--text); border-bottom-color: var(--text); }
 .hnav-links a:hover { color: var(--text); }
 .hnav-tag { color: var(--muted); }
 .hnav-end { display: flex; align-items: center; gap: 24px; }
-/* The grid icon: 24px, square, no border. Sits at the header's right end (homepage) or before the wordmark. */
-.logo-mark { display: block; flex: none; width: 24px; height: 24px; border: 0; border-radius: 0; }
+/* The grid icon: 32px (a multiple of its 16-unit grid, so it stays crisp), square, no border. Sits at the header's right end (homepage) or before the wordmark. */
+.logo-mark { display: block; flex: none; width: 32px; height: 32px; border: 0; border-radius: 0; }
 /*
  * The homepage is ruled cells, every line meeting another: nav | title cell | search + Featured | Top connections.
  * Section rules are .band bottoms (they run through the frame's edges); the search/Featured divider is the Featured
@@ -185,7 +185,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sn { padding: 12px; color: var(--muted); font: 11px/1.4 var(--mono); letter-spacing: .04em; text-transform: none; }
 
 /* ---------- profile: nav and breadcrumb bands ---------- */
-.pnav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 22px 32px; }
+.pnav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 21px 32px; } /* 21 + the 32px icon + 21 + rule: 75px, as before the icon */
 .logo { display: inline-flex; align-items: center; gap: 12px; flex: none; font-size: 22px; font-weight: 600; letter-spacing: -.03em; text-decoration: none; white-space: nowrap; }
 .crumbs { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 14px 32px; font: 11px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .crumbs .cur { color: var(--text); }
