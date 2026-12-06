@@ -173,6 +173,25 @@ function pairName(a, b, cls) {
   return d;
 }
 
+/* Lineup hairlines: pad the row's bottom (by at most one step) so its height minus 1px is a whole number of steps;
+   then the first hairline is on the top edge and the last on the bottom edge. Re-runs when the chips re-wrap. */
+const LINEUP_STEP = 12;
+const LINEUP_PAD = 12;
+function alignLineup(row) {
+  let extra = 0;
+  const fit = () => {
+    const base = Math.round(row.getBoundingClientRect().height) - extra; // height with the plain 12px bottom padding
+    const next = (LINEUP_STEP - ((base - 1) % LINEUP_STEP)) % LINEUP_STEP;
+    if (next !== extra) {
+      extra = next;
+      row.style.paddingBottom = LINEUP_PAD + extra + 'px';
+    }
+  };
+  requestAnimationFrame(fit);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(row);
+}
+
 /* ---------- landing ---------- */
 function landing(params = new URLSearchParams()) {
   state.token++;
@@ -208,6 +227,7 @@ function landing(params = new URLSearchParams()) {
     q.append(a);
   });
   left.append(box, q);
+  if (RULES.lineupNod) alignLineup(q);
 
   /* Featured connections: counts come from src/topConnections.json (built by scripts/build-top-connections.mjs). */
   const feat = el('section', 'feat');

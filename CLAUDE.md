@@ -1,6 +1,6 @@
 # Usual Suspects
 
-(Renamed from "Match Cut" in Dec 2026. The GitHub repo, the Vercel project and the design canvas still use the old name; internal identifiers such as the `mc-` CSS prefix and the repo folder are unchanged on purpose.)
+(`index.html` carries the meta description plus og:title/description/site_name and twitter:card (summary)/title/description; no og:image or og:url yet.) (Renamed from "Match Cut" in Dec 2026. The GitHub repo, the Vercel project and the design canvas still use the old name; internal identifiers such as the `mc-` CSS prefix and the repo folder are unchanged on purpose.)
 
 A browser app for following one person's career film by film. A horizontal contact-sheet timeline shows their works, with lanes for co-stars, directors, writers, camera, music and producing studio. Click a collaborator to open a drawer of your shared projects; click anyone else to open their page, which adds to a breadcrumb trail.
 
