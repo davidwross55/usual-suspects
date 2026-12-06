@@ -48,7 +48,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .hnav-links a:hover { color: var(--text); }
 .hnav-tag { color: var(--muted); }
 .home { flex: 1; padding: 36px 32px 56px; }
-.home-title { margin: 0; font-size: min(220px, 15.5vw); line-height: .86; font-weight: 500; letter-spacing: -.065em; white-space: nowrap; padding-bottom: .2em; } /* split and sized by fitText(); the padding holds the descender of "Suspects" */
+.home { --row: 12px; } /* the homepage row unit: the lineup hairline step */
+/*
+ * Title size = min(width fit, height clamp). --fit-w is measured by fitHomeTitle() (main.js). The clamp keeps the
+ * search field above the fold on short screens: everything from the nav to the bottom of the search field except
+ * the title is about 330px, and the title block is about 1.06em tall, so 94vh - 370px leaves 40px or more of room.
+ * Below 72px of width fit the title stacks on two lines (.stack, sized inline by fitName).
+ * The block's height is rounded up to whole rows, and it starts 36px (3 rows) below the nav rule, so both of its
+ * edges sit on the 12px row grid.
+ */
+.home-title {
+  --fit-w: 220px; --lines: 1;
+  margin: 0; font-size: min(var(--fit-w), clamp(72px, calc(94vh - 370px), 220px));
+  line-height: .86; font-weight: 500; letter-spacing: -.065em; white-space: nowrap;
+  height: round(up, calc(var(--lines) * .86em + .2em), var(--row)); /* .2em holds the descender of "Suspects" */
+}
+.home-title.stack { --lines: 2; }
 .home-tag { margin: 28px 0 0; max-width: 640px; font-size: 24px; font-weight: 400; line-height: 1.3; letter-spacing: -.01em; color: var(--muted); }
 .home-row { display: flex; flex-wrap: wrap; gap: 48px; margin-top: 56px; align-items: flex-start; }
 .home-search { flex: 1.6 1 560px; min-width: 0; }
@@ -87,9 +102,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .qb { background: none; border: 1px solid var(--chip-off); border-radius: 0; padding: 7px 14px; font: inherit; letter-spacing: inherit; text-transform: inherit; text-decoration: none; color: var(--text); }
 .qb:hover { border-color: var(--film); }
 /* The one nod to the name: a faint height chart behind the "Try" row, 1px hairlines in the divider colour every
-   --lineup-step (12px). The first line sits on the row's top edge and the last on its bottom edge: alignLineup() in
-   main.js pads the bottom so (row height - 1) is a whole number of steps. The chips are opaque so the rules only show
-   between and beside them. No numbers or labels. RULES.lineupNod. */
+   --lineup-step (12px), anchored to the row's top edge; the row keeps its natural height. CSS only. The chips are
+   opaque so the rules only show between and beside them. No numbers or labels. RULES.lineupNod. */
 .quick.lineup { --lineup-step: 12px; position: relative; isolation: isolate; padding: 12px 0; margin-top: 12px; }
 .quick.lineup::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px var(--lineup-step)); opacity: .6; }

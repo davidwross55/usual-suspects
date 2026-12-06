@@ -3,7 +3,7 @@ import './styles/links.css';
 import { APP_NAME, DEMO, RULES } from './config.js';
 import { search, getProfile } from './data.js';
 import { img } from './tmdb.js';
-import { draw, hero, stripFrame, fitText } from './grid.js';
+import { draw, hero, stripFrame, fitName } from './grid.js';
 import { TRY, TAGLINE } from './featured.js';
 import { connectionWindows, rankWindow } from './model.js';
 import CONNECTIONS from './topConnections.json';
@@ -173,23 +173,46 @@ function pairName(a, b, cls) {
   return d;
 }
 
-/* Lineup hairlines: pad the row's bottom (by at most one step) so its height minus 1px is a whole number of steps;
-   then the first hairline is on the top edge and the last on the bottom edge. Re-runs when the chips re-wrap. */
-const LINEUP_STEP = 12;
-const LINEUP_PAD = 12;
-function alignLineup(row) {
-  let extra = 0;
+/*
+ * Homepage title. One line whenever "Usual Suspects" fits the content width at 72px or more: the CSS font-size is
+ * min(--fit-w, a viewport-height clamp), and --fit-w (the largest size that fits the width) is measured here.
+ * Narrower than that, it falls back to the two-line stack with the profile-name rules (fitName, 220px max, 40px min).
+ * Re-fits on width changes and once web fonts load; height changes are pure CSS, so sizing is smooth.
+ */
+const TITLE_MIN_ONE_LINE = 72;
+function fitHomeTitle(h1, text) {
   const fit = () => {
-    const base = Math.round(row.getBoundingClientRect().height) - extra; // height with the plain 12px bottom padding
-    const next = (LINEUP_STEP - ((base - 1) % LINEUP_STEP)) % LINEUP_STEP;
-    if (next !== extra) {
-      extra = next;
-      row.style.paddingBottom = LINEUP_PAD + extra + 'px';
+    const cs = getComputedStyle(h1);
+    const inner = h1.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    if (inner <= 0) return;
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font-size:100px;font-weight:500;letter-spacing:-0.065em;font-family:' + cs.fontFamily;
+    probe.textContent = text;
+    document.body.append(probe);
+    const w100 = probe.getBoundingClientRect().width;
+    probe.remove();
+    const fitW = Math.floor(((100 * inner) / w100) * 0.98);
+    if (fitW >= TITLE_MIN_ONE_LINE) {
+      h1.classList.remove('stack');
+      h1.style.fontSize = '';
+      h1.textContent = text;
+      h1.style.setProperty('--fit-w', fitW + 'px');
+    } else {
+      h1.classList.add('stack');
+      fitName(h1, text, { maxMulti: 220, maxSingle: 220, min: 40, weight: 500, tracking: '-0.065em' });
     }
   };
   requestAnimationFrame(fit);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
-  if (window.ResizeObserver) new ResizeObserver(fit).observe(row);
+  if (window.ResizeObserver) {
+    let lastW = 0;
+    new ResizeObserver(() => {
+      if (h1.clientWidth !== lastW) {
+        lastW = h1.clientWidth;
+        fit();
+      }
+    }).observe(h1);
+  }
 }
 
 /* ---------- landing ---------- */
@@ -211,9 +234,8 @@ function landing(params = new URLSearchParams()) {
   nav.append(links, el('span', 'hnav-tag', 'Film credits, connected'));
 
   const main = el('main', 'band home');
-  /* Homepage title: same fitting rules as profile names (word split, 220px max = one grid unit, 40px min). */
   const title = el('h1', 'home-title', APP_NAME);
-  fitText(title, APP_NAME, { maxMulti: 220, maxSingle: 220, min: 40, weight: 500, tracking: '-0.065em' });
+  fitHomeTitle(title, APP_NAME);
   main.append(title, el('p', 'home-tag', TAGLINE));
   const row = el('div', 'home-row');
 
@@ -227,7 +249,6 @@ function landing(params = new URLSearchParams()) {
     q.append(a);
   });
   left.append(box, q);
-  if (RULES.lineupNod) alignLineup(q);
 
   /* Featured connections: counts come from src/topConnections.json (built by scripts/build-top-connections.mjs). */
   const feat = el('section', 'feat');

@@ -84,7 +84,7 @@ const TYPES = [
  * up to maxSingle px. Minimum `min` px. weight / tracking must match the element's CSS (they set the measuring probe).
  */
 const HERO_FIT = { maxMulti: 72, maxSingle: 96, min: 40, weight: 600, tracking: '-0.05em' };
-function fitName(h1, name, opts = HERO_FIT) {
+export function fitName(h1, name, opts = HERO_FIT) {
   const { maxMulti, maxSingle, min, weight, tracking } = { ...HERO_FIT, ...opts };
   const cs = getComputedStyle(h1);
   const inner = h1.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
