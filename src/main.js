@@ -177,13 +177,17 @@ function pairName(a, b, cls) {
  * Homepage title. One line whenever "Usual Suspects" fits the content width at 72px or more: the CSS font-size is
  * min(--fit-w, a viewport-height clamp), and --fit-w (the largest size that fits the width) is measured here.
  * Narrower than that, it falls back to the two-line stack with the profile-name rules (fitName, 220px max, 40px min).
+ * Measures the title cell, not the h1: the h1's em-based optical pull would otherwise feed back into its own width.
  * Re-fits on width changes and once web fonts load; height changes are pure CSS, so sizing is smooth.
  */
 const TITLE_MIN_ONE_LINE = 72;
+const TITLE_PULL = 0.055; // em; keep in step with .home-title's margin-left (the U's left side bearing)
 function fitHomeTitle(h1, text) {
+  const cell = h1.parentElement; // the title cell carries --fit-w, so the tagline can use the same size
   const fit = () => {
     const cs = getComputedStyle(h1);
-    const inner = h1.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const pcs = getComputedStyle(cell);
+    const inner = cell.clientWidth - parseFloat(pcs.paddingLeft) - parseFloat(pcs.paddingRight);
     if (inner <= 0) return;
     const probe = document.createElement('span');
     probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font-size:100px;font-weight:500;letter-spacing:-0.065em;font-family:' + cs.fontFamily;
@@ -191,12 +195,14 @@ function fitHomeTitle(h1, text) {
     document.body.append(probe);
     const w100 = probe.getBoundingClientRect().width;
     probe.remove();
-    const fitW = Math.floor(((100 * inner) / w100) * 0.98);
+    /* The h1 hangs TITLE_PULL em left of the cell's content edge, so the text may be that much wider:
+       fitW * (w100 / 100 - TITLE_PULL) <= inner. */
+    const fitW = Math.floor(((100 * inner) / (w100 - 100 * TITLE_PULL)) * 0.98);
     if (fitW >= TITLE_MIN_ONE_LINE) {
       h1.classList.remove('stack');
       h1.style.fontSize = '';
       h1.textContent = text;
-      h1.style.setProperty('--fit-w', fitW + 'px');
+      cell.style.setProperty('--fit-w', fitW + 'px');
     } else {
       h1.classList.add('stack');
       fitName(h1, text, { maxMulti: 220, maxSingle: 220, min: 40, weight: 500, tracking: '-0.065em' });
@@ -207,11 +213,11 @@ function fitHomeTitle(h1, text) {
   if (window.ResizeObserver) {
     let lastW = 0;
     new ResizeObserver(() => {
-      if (h1.clientWidth !== lastW) {
-        lastW = h1.clientWidth;
+      if (cell.clientWidth !== lastW) {
+        lastW = cell.clientWidth;
         fit();
       }
-    }).observe(h1);
+    }).observe(cell);
   }
 }
 
@@ -233,11 +239,13 @@ function landing(params = new URLSearchParams()) {
   links.append(sLink, fLink, tLink);
   nav.append(links, el('span', 'hnav-tag', 'Film credits, connected'));
 
-  const main = el('main', 'band home');
+  /* Two ruled bands: the title cell (headline + tagline), then search | Featured connections. */
+  const main = el('main', 'home');
+  const head = el('header', 'band home-head');
   const title = el('h1', 'home-title', APP_NAME);
+  head.append(title, el('p', 'home-tag', TAGLINE));
   fitHomeTitle(title, APP_NAME);
-  main.append(title, el('p', 'home-tag', TAGLINE));
-  const row = el('div', 'home-row');
+  const row = el('div', 'band home-row');
 
   const left = el('div', 'home-search');
   const { box, input } = searchBox('big');
@@ -265,7 +273,7 @@ function landing(params = new URLSearchParams()) {
     feat.append(r);
   });
   row.append(left, feat);
-  main.append(row);
+  main.append(head, row);
 
   /* Top connections: precomputed pairs (scripts/build-top-connections.mjs), re-ranked here for the chosen window.
      Windows with fewer than minRows qualifying pairs get no button. The choice lives in the hash (#/?decade=1990s). */
@@ -472,21 +480,24 @@ async function profilePage(id) {
   drawer.hidden = true;
   drawer.setAttribute('role', 'region');
 
-  main.append(hero(profile, strip), tlHead, key, ovBand, wr, st, drawer);
+  main.append(hero(profile, strip), el('div', 'band hgap'), tlHead, key, ovBand, wr, st, drawer);
 
   /* Pinned collaborator: { pid, label, origin: 'strip' | 'grid', wid }. One at a time. */
   let pin = null;
   let view = null;
 
   /* Drawer geometry: full viewport height (top 0, bottom 0 in CSS). Left edge on the Crew/Cast line (x = 880 inside
-     the frame), right edge on the frame's right border. The header's height is measured from the nav band so its
+     the frame; 660 or 220 on narrow frames), right edge on the frame's right border. The header's height is measured from the nav band so its
      bottom line meets the nav band's bottom line. */
   function placeDrawer() {
     if (drawer.hidden) return; // geometry only matters while mounted
     const f = frame.getBoundingClientRect();
     const inner = f.left + 1;
     const right = f.right - 1;
-    const left = Math.min(inner + 879, right - 320);
+    /* Narrow frames: step back to the next grid line that still leaves 320px (660: hero middle | strip, and a
+       timeline column line; then 220: the label column), so the drawer's edge always lands on a line. */
+    const line = [880, 660, 220].find((x) => right - (inner + x - 1) >= 320) ?? 220;
+    const left = inner + line - 1;
     drawer.style.left = left + 'px';
     drawer.style.width = right - left + 'px';
     drawer.style.setProperty('--dr-head', nav.getBoundingClientRect().bottom + scrollY + 'px');

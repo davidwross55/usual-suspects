@@ -3,6 +3,7 @@
   --bg: #0b0b0d;
   --text: #f1f0ec;
   --muted: #8c8b94;
+  --muted-up: #aeadb5; /* one step brighter than --muted: the homepage tagline */
   --dim: #6d6c75;
   --line: #2a2a31; /* every divider: 1px solid, no exceptions */
   --line-strong: #4a4a52; /* input underlines, studio chips, empty-slot dashes */
@@ -47,29 +48,55 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .hnav-links a.on { color: var(--text); border-bottom-color: var(--text); }
 .hnav-links a:hover { color: var(--text); }
 .hnav-tag { color: var(--muted); }
-.home { flex: 1; padding: 36px 32px 56px; }
-.home { --row: 12px; } /* the homepage row unit: the lineup hairline step */
 /*
- * Title size = min(width fit, height clamp). --fit-w is measured by fitHomeTitle() (main.js). The clamp keeps the
- * search field above the fold on short screens: everything from the nav to the bottom of the search field except
- * the title is about 330px, and the title block is about 1.06em tall, so 94vh - 370px leaves 40px or more of room.
- * Below 72px of width fit the title stacks on two lines (.stack, sized inline by fitName).
- * The block's height is rounded up to whole rows, and it starts 36px (3 rows) below the nav rule, so both of its
- * edges sit on the 12px row grid.
+ * The homepage is ruled cells, every line meeting another: nav | title cell | search + Featured | Top connections.
+ * Section rules are .band bottoms (they run through the frame's edges); the search/Featured divider is the Featured
+ * cell's left border, so it runs exactly from the title cell's rule to the rule above Top connections.
  */
+.home { flex: 1; display: flex; flex-direction: column; min-width: 0; --row: 12px; } /* --row: the lineup hairline step */
+/*
+ * Title cell. Title size = min(width fit, height clamp), shared with the tagline as --ts. --fit-w is measured by
+ * fitHomeTitle() (main.js) and set on this cell. The clamp keeps the search field above the fold on short screens:
+ * everything from the nav to the bottom of the search field except the title is about 330px, and the title block is
+ * about 1.06em tall, so 94vh - 370px leaves 40px or more of room. Below 72px of width fit the title stacks on two
+ * lines (.stack, sized inline by fitName). The h1's height is rounded up to whole rows and it starts 36px (3 rows)
+ * below the nav rule, so both of its edges sit on the 12px row grid.
+ */
+.home-head { --fit-w: 220px; --ts: min(var(--fit-w), clamp(72px, calc(94vh - 370px), 220px)); padding: 36px 32px; min-width: 0; }
 .home-title {
-  --fit-w: 220px; --lines: 1;
-  margin: 0; font-size: min(var(--fit-w), clamp(72px, calc(94vh - 370px), 220px));
+  --lines: 1;
+  /* Optical pull: the U's left side bearing (.0586em in Inter Tight 500), so its stem lines up with the tagline,
+     search and nav. Em-based, so it scales with the title. Keep in step with TITLE_PULL in main.js. */
+  margin: 0 0 0 -.055em; font-size: var(--ts);
   line-height: .86; font-weight: 500; letter-spacing: -.065em; white-space: nowrap;
   height: round(up, calc(var(--lines) * .86em + .2em), var(--row)); /* .2em holds the descender of "Suspects" */
 }
 .home-title.stack { --lines: 2; }
-.home-tag { margin: 28px 0 0; max-width: 640px; font-size: 24px; font-weight: 400; line-height: 1.3; letter-spacing: -.01em; color: var(--muted); }
-.home-row { display: flex; flex-wrap: wrap; gap: 48px; margin-top: 56px; align-items: flex-start; }
-.home-search { flex: 1.6 1 560px; min-width: 0; }
-.feat { flex: 1 1 340px; min-width: 0; border-left: 1px solid var(--line); padding-left: 48px; }
-.feat-h { margin: 0; padding-bottom: 12px; border-bottom: 1px solid var(--line); font: 400 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.feat-row { padding: 18px 0; border-bottom: 1px solid var(--line); }
+/*
+ * Tagline, pulled up into the h1's descender room. Its top is the first row line at least (.998em + 3px) below the
+ * h1's top: .998em is where the "p" descender's ink ends (baseline .794em + descent .204em at line-height .86), and
+ * the tagline's cap top sits 9px into its 36px line, so the gap to the descender is 12-23px and the headline-to-
+ * tagline space stays well under the tagline-to-search space (36px + rule + 48px). Row-aligned, so the cell's rule
+ * stays on the 12px grid. Colour: one step brighter than --muted, still well under --text.
+ */
+.home-tag {
+  margin: calc(round(up, calc(var(--ts) * .998 + 3px), var(--row)) - round(up, calc(var(--ts) * 1.06), var(--row))) 0 0;
+  max-width: 640px; font-size: 24px; font-weight: 400; line-height: 36px; letter-spacing: -.01em; color: var(--muted-up);
+}
+.home-title.stack + .home-tag { margin-top: var(--row); } /* fitName sizes the stack inline, so --ts doesn't apply */
+.home-row { flex: 1; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(340px, 1fr); }
+.home-search { min-width: 0; padding: 48px 0; }
+.home-search .sb-big .sf { padding-left: 32px; padding-right: 32px; } /* the field's rule runs from the frame to the divider */
+.feat { min-width: 0; border-left: 1px solid var(--line); }
+/* 50px header, as the profile's "Closest collaborators" */
+.feat-h { margin: 0; height: 50px; display: flex; align-items: center; padding: 0 32px; border-bottom: 1px solid var(--line); font: 400 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.feat-row { padding: 18px 32px; border-bottom: 1px solid var(--line); }
+.feat-row:last-child { border-bottom: 0; } /* the band's rule closes the list when Featured is the taller column */
+/* Narrow: Featured goes under the search; the divider becomes a full-width rule. */
+@media (max-width: 1000px) {
+  .home-row { grid-template-columns: minmax(0, 1fr); }
+  .feat { border-left: 0; border-top: 1px solid var(--line); }
+}
 .feat-top { display: flex; gap: 16px; align-items: baseline; }
 .feat-n { min-width: 56px; font: 34px/1 var(--mono); letter-spacing: -.04em; color: var(--film); font-variant-numeric: tabular-nums; }
 .feat-pair { font-size: 22px; font-weight: 500; letter-spacing: -.025em; line-height: 1.1; }
@@ -78,33 +105,39 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* square outlined profile links: "Name →" */
 
 /* Top connections band */
-.topc { padding: 0 32px 8px; }
-.topc-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; padding: 20px 0; border-bottom: 1px solid var(--line); }
+.topc { padding: 0 0 8px; } /* no side padding: every rule in the band meets the frame */
+.topc-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; padding: 20px 32px; border-bottom: 1px solid var(--line); }
 .topc-head h2 { margin: 0; font-size: 40px; font-weight: 600; letter-spacing: -.04em; }
 .topc-note { font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.decades { flex-wrap: wrap; padding: 16px 0; border-bottom: 1px solid var(--line); row-gap: 8px; }
+.decades { flex-wrap: wrap; padding: 16px 32px; border-bottom: 1px solid var(--line); row-gap: 8px; }
 .topc-table { overflow-x: auto; }
 /* 8 rows' worth of height so switching windows never jumps; rows crossfade */
 .topc-rows { min-height: calc(8 * 73px); }
 .topc-rows.swap { animation: dr-swap 150ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .topc-rows.swap { animation: none; } }
-.topc-empty { padding: 28px 0; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
-.topc-row { display: grid; grid-template-columns: 80px minmax(260px, 1fr) 190px 130px 150px; align-items: center; min-height: 72px; border-bottom: 1px solid var(--line); }
-.topc-cols { min-height: 0; padding: 12px 0; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.topc-empty { padding: 28px 32px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.topc-row { display: grid; grid-template-columns: 80px minmax(260px, 1fr) 190px 130px 150px; align-items: center; min-height: 72px; padding: 0 32px; border-bottom: 1px solid var(--line); }
+.topc-cols { min-height: 0; padding: 12px 32px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
 .tc-rank { font: 12px/1 var(--mono); color: var(--dim); }
 .tc-pair { font-size: 24px; font-weight: 500; letter-spacing: -.025em; line-height: 1.15; padding: 10px 16px 10px 0; }
 .tc-roles { font: 10px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .tc-n { font: 28px/1 var(--mono); letter-spacing: -.04em; color: var(--film); font-variant-numeric: tabular-nums; }
 .tc-yrs { font: 12px/1 var(--mono); color: var(--muted); }
-.topc-src { padding: 16px 0; font: 10px/1.6 var(--mono); letter-spacing: .06em; color: var(--dim); }
-.quick { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 24px; font: 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+/* Narrow: tighter columns so the table fits the frame instead of scrolling sideways */
+@media (max-width: 1000px) {
+  .topc-row { grid-template-columns: 56px minmax(0, 1fr) 120px 80px 100px; }
+  .tc-pair { font-size: 20px; }
+  .tc-roles { padding-right: 12px; }
+}
+.topc-src { padding: 16px 32px; font: 10px/1.6 var(--mono); letter-spacing: .06em; color: var(--dim); }
+.quick { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 24px; padding: 0 32px; font: 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
 .ql { color: var(--muted); margin-right: 6px; }
 .qb { background: none; border: 1px solid var(--chip-off); border-radius: 0; padding: 7px 14px; font: inherit; letter-spacing: inherit; text-transform: inherit; text-decoration: none; color: var(--text); }
 .qb:hover { border-color: var(--film); }
 /* The one nod to the name: a faint height chart behind the "Try" row, 1px hairlines in the divider colour every
    --lineup-step (12px), anchored to the row's top edge; the row keeps its natural height. CSS only. The chips are
    opaque so the rules only show between and beside them. No numbers or labels. RULES.lineupNod. */
-.quick.lineup { --lineup-step: 12px; position: relative; isolation: isolate; padding: 12px 0; margin-top: 12px; }
+.quick.lineup { --lineup-step: 12px; position: relative; isolation: isolate; padding: 12px 32px; margin-top: 12px; } /* hairlines run the cell's full width: frame to divider */
 .quick.lineup::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px var(--lineup-step)); opacity: .6; }
 .quick.lineup .qb { background: var(--bg); }
@@ -185,6 +218,9 @@ button.cct[aria-pressed='true'] { background: var(--pin-bg); outline: 1px solid 
 .av.ghost { width: 44px; height: 44px; background: none; border: 1px dashed var(--line-strong); color: var(--dim); font-size: 16px; font-weight: 400; }
 
 /* ---------- timeline header, key, overview ---------- */
+/* Ruled band between the hero and the career timeline: 50px (the strip header's unit), no label yet. Its top rule is
+   the hero's bottom line; the frame's sides run through it. */
+.hgap { height: 50px; }
 .tlh { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 32px; }
 .tlh h2 { margin: 0; color: var(--text); }
 .tlr { font: 11px/1 var(--mono); letter-spacing: .08em; color: var(--muted); }
