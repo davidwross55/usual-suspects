@@ -36,18 +36,31 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* ---------- shell: 48px outer padding, 1px frame, full-bleed bands ---------- */
 .page { padding: 0 48px; overflow-x: clip; min-height: 100vh; }
 .frame { max-width: 1680px; min-height: 100vh; margin: 0 auto; min-width: 0; overflow-x: clip; /* safety net; the real fix is min-width: 0 on every grid/flex ancestor */ border-left: 1px solid var(--line); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+/* Profile pages split the frame into two panels with a clean break (main.js). Each panel draws the frame's side
+   lines itself; the break between them has no lines at all. */
+.frame.split { border-left: 0; border-right: 0; }
+.panel { min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+.panel-tl { flex: 1; }
+.panel-tl > .ft { margin-top: auto; }
+/* The timeline panel opens with its own top rule; with the panel's side borders it makes clean corners. The break
+   above it is 49px, so the rule sits exactly where last round's 50px band put its bottom line. */
+.pgap { height: 49px; }
+.pgap:not([hidden]) + .panel-tl { border-top: 1px solid var(--line); }
 /* A band draws one bottom line, extended past the frame to the viewport edges. */
 .band { position: relative; border-bottom: 1px solid var(--line); }
 .band::after { content: ''; position: absolute; left: -100vw; right: -100vw; bottom: -1px; height: 1px; background: var(--line); pointer-events: none; }
 :focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
 
 /* ---------- homepage ---------- */
-.hnav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 28px 32px; font: 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.hnav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 24px 32px; /* 24 + the 24px icon + 24: the same 72px as before the icon */ font: 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 .hnav-links { display: flex; gap: 32px; }
 .hnav-links a { color: var(--muted); text-decoration: none; padding-bottom: 3px; border-bottom: 1px solid transparent; }
 .hnav-links a.on { color: var(--text); border-bottom-color: var(--text); }
 .hnav-links a:hover { color: var(--text); }
 .hnav-tag { color: var(--muted); }
+.hnav-end { display: flex; align-items: center; gap: 24px; }
+/* The grid icon: 24px, square, no border. Sits at the header's right end (homepage) or before the wordmark. */
+.logo-mark { display: block; flex: none; width: 24px; height: 24px; border: 0; border-radius: 0; }
 /*
  * The homepage is ruled cells, every line meeting another: nav | title cell | search + Featured | Top connections.
  * Section rules are .band bottoms (they run through the frame's edges); the search/Featured divider is the Featured
@@ -173,7 +186,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ---------- profile: nav and breadcrumb bands ---------- */
 .pnav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 22px 32px; }
-.logo { font-size: 22px; font-weight: 600; letter-spacing: -.03em; text-decoration: none; }
+.logo { display: inline-flex; align-items: center; gap: 12px; flex: none; font-size: 22px; font-weight: 600; letter-spacing: -.03em; text-decoration: none; white-space: nowrap; }
 .crumbs { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 14px 32px; font: 11px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .crumbs .cur { color: var(--text); }
 .demo { padding: 10px 32px; color: #e6c66a; font: 11px/1.4 var(--mono); letter-spacing: .06em; }
@@ -218,9 +231,6 @@ button.cct[aria-pressed='true'] { background: var(--pin-bg); outline: 1px solid 
 .av.ghost { width: 44px; height: 44px; background: none; border: 1px dashed var(--line-strong); color: var(--dim); font-size: 16px; font-weight: 400; }
 
 /* ---------- timeline header, key, overview ---------- */
-/* Ruled band between the hero and the career timeline: 50px (the strip header's unit), no label yet. Its top rule is
-   the hero's bottom line; the frame's sides run through it. */
-.hgap { height: 50px; }
 .tlh { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 32px; }
 .tlh h2 { margin: 0; color: var(--text); }
 .tlr { font: 11px/1 var(--mono); letter-spacing: .08em; color: var(--muted); }

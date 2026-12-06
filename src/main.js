@@ -59,6 +59,17 @@ function magnifier(size) {
   return s;
 }
 
+/* The 3x3 grid icon (public/favicon.svg), 24px square. Decorative: the wordmark or nothing next to it says it. */
+function logoMark() {
+  const i = el('img', 'logo-mark');
+  i.src = '/favicon.svg';
+  i.alt = '';
+  i.width = 24;
+  i.height = 24;
+  i.setAttribute('aria-hidden', 'true');
+  return i;
+}
+
 /* ---------- search box: 'big' on the homepage, 'nav' in the profile nav band ---------- */
 function searchBox(variant) {
   const box = el('div', 'sb sb-' + variant);
@@ -230,14 +241,12 @@ function landing(params = new URLSearchParams()) {
   const nav = el('nav', 'band hnav');
   nav.setAttribute('aria-label', 'Site');
   const links = el('div', 'hnav-links');
-  const sLink = el('a', 'on', 'Search');
-  sLink.href = '#/';
-  const fLink = el('a', null, 'Featured');
-  fLink.href = '#/';
   const tLink = el('a', null, 'Top connections');
   tLink.href = '#/';
-  links.append(sLink, fLink, tLink);
-  nav.append(links, el('span', 'hnav-tag', 'Film credits, connected'));
+  links.append(tLink);
+  const end = el('div', 'hnav-end');
+  end.append(el('span', 'hnav-tag', 'Film credits, connected'), logoMark());
+  nav.append(links, end);
 
   /* Two ruled bands: the title cell (headline + tagline), then search | Featured connections. */
   const main = el('main', 'home');
@@ -367,11 +376,6 @@ function landing(params = new URLSearchParams()) {
     e.preventDefault();
     target.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
-  sLink.onclick = (e) => {
-    e.preventDefault();
-    input.focus();
-  };
-  fLink.onclick = jump(feat);
   tLink.onclick = jump(topBand);
 
   frame.append(nav, main, topBand, footer());
@@ -385,8 +389,9 @@ async function profilePage(id) {
   const frame = shell();
 
   const nav = el('header', 'band pnav');
-  const home = el('a', 'logo', APP_NAME);
+  const home = el('a', 'logo');
   home.href = '#/';
+  home.append(logoMark(), APP_NAME);
   home.onclick = () => (state.trail = []);
   const { box } = searchBox('nav');
   nav.append(home, box);
@@ -394,7 +399,19 @@ async function profilePage(id) {
   const crumbs = el('nav', 'band crumbs');
   crumbs.setAttribute('aria-label', 'Trail');
   const main = el('main', 'pmain');
-  frame.append(nav, crumbs, main, footer());
+  /* Two panels with a clean break: the hero panel (nav, trail, hero) closes with the hero's rule, the timeline panel
+     opens with its own top rule, and between them (.pgap) there is only page background. Each panel draws its own
+     frame lines, so they end and start at those rules. Until the profile loads, the break is hidden and the panels
+     meet, so the frame lines run through. */
+  frame.classList.add('split');
+  const top = el('div', 'panel panel-top');
+  top.append(...frame.childNodes, nav, crumbs, main); // the demo banner, if any, stays first
+  const gap = el('div', 'pgap');
+  gap.hidden = true;
+  gap.setAttribute('aria-hidden', 'true');
+  const bottom = el('div', 'panel panel-tl');
+  bottom.append(footer());
+  frame.append(top, gap, bottom);
 
   const load = el('div', 'load');
   const lt = el('div', 'lt', 'Loading…');
@@ -480,14 +497,16 @@ async function profilePage(id) {
   drawer.hidden = true;
   drawer.setAttribute('role', 'region');
 
-  main.append(hero(profile, strip), el('div', 'band hgap'), tlHead, key, ovBand, wr, st, drawer);
+  main.append(hero(profile, strip), drawer);
+  bottom.prepend(tlHead, key, ovBand, wr, st);
+  gap.hidden = false;
 
   /* Pinned collaborator: { pid, label, origin: 'strip' | 'grid', wid }. One at a time. */
   let pin = null;
   let view = null;
 
   /* Drawer geometry: full viewport height (top 0, bottom 0 in CSS). Left edge on the Crew/Cast line (x = 880 inside
-     the frame; 660 or 220 on narrow frames), right edge on the frame's right border. The header's height is measured from the nav band so its
+     the frame; 660 or 220 on narrow frames; the panels' 1px side borders sit on the frame's edges), right edge on the frame's right border. The header's height is measured from the nav band so its
      bottom line meets the nav band's bottom line. */
   function placeDrawer() {
     if (drawer.hidden) return; // geometry only matters while mounted
