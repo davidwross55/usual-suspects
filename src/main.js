@@ -60,7 +60,7 @@ function magnifier(size) {
 }
 
 /* The 3x3 grid icon (public/favicon.svg), 32px square: it is drawn on a 16-unit grid, so only whole multiples of
-   16px stay crisp. Decorative: the wordmark or nothing next to it says it. */
+   16px stay crisp. Decorative: the wordmark, or the page's own title on the homepage, says the name. */
 function logoMark() {
   const i = el('img', 'logo-mark');
   i.src = '/favicon.svg';
@@ -69,6 +69,14 @@ function logoMark() {
   i.height = 32;
   i.setAttribute('aria-hidden', 'true');
   return i;
+}
+
+/* The icon in a ruled cell: from the frame line, 32px, the icon, 32px, then a hairline that meets the header's top
+   and bottom rules. The icon's left edge stays on the content edge. */
+function logoCell() {
+  const c = el('span', 'logo-cell');
+  c.append(logoMark());
+  return c;
 }
 
 /* ---------- search box: 'big' on the homepage, 'nav' in the profile nav band ---------- */
@@ -241,11 +249,9 @@ function landing(params = new URLSearchParams()) {
 
   const nav = el('nav', 'band hnav');
   nav.setAttribute('aria-label', 'Site');
-  const links = el('div', 'hnav-links');
-  const tLink = el('a', null, 'Top connections');
+  const tLink = el('a', 'mc-link hnav-link', 'Top connections ↓'); // jumps to the Top connections band
   tLink.href = '#/';
-  links.append(logoMark(), tLink); // the icon leads the row, at the header's top left
-  nav.append(links, el('span', 'hnav-tag', 'Film credits, connected'));
+  nav.append(logoCell(), tLink);
 
   /* Two ruled bands: the title cell (headline + tagline), then search | Featured connections. */
   const main = el('main', 'home');
@@ -257,7 +263,7 @@ function landing(params = new URLSearchParams()) {
 
   const left = el('div', 'home-search');
   const { box, input } = searchBox('big');
-  const q = el('div', 'quick' + (RULES.lineupNod ? ' lineup' : ''));
+  const q = el('div', 'quick');
   q.append(el('span', 'ql', 'Try'));
   TRY.forEach((p) => {
     const a = el('a', 'qb', p.name);
@@ -388,9 +394,9 @@ async function profilePage(id) {
   const frame = shell();
 
   const nav = el('header', 'band pnav');
-  const home = el('a', 'logo');
+  const home = el('a', 'logo'); // icon cell + wordmark: one link home
   home.href = '#/';
-  home.append(logoMark(), APP_NAME);
+  home.append(logoCell(), el('span', 'logo-word', APP_NAME));
   home.onclick = () => (state.trail = []);
   const { box } = searchBox('nav');
   nav.append(home, box);

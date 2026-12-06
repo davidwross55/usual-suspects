@@ -52,19 +52,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
 
 /* ---------- homepage ---------- */
-.hnav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 20px 32px; /* 20 + the 32px icon + 20: the same 72px as before the icon */ font: 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
-.hnav-links { display: flex; align-items: center; gap: 32px; }
-.hnav-links a { color: var(--muted); text-decoration: none; }
-.hnav-links a:hover { color: var(--text); }
-.hnav-tag { color: var(--muted); }
-/* The grid icon: 32px (a multiple of its 16-unit grid, so it stays crisp), square, no border. Leads the homepage nav (top left) or sits before the wordmark. */
+.hnav { display: flex; align-items: stretch; font: 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+/* Nav link: primary colour and a ↓ (it jumps down the page); hover is the shared .mc-link purple + drawn underline.
+   No static underline: that is reserved for the active page. 3px above and below gives the underline room. */
+.hnav-link { align-self: center; margin-left: 32px; padding: 3px 0; color: var(--text); }
+/* Logo cell (both headers): 32px gutter, the icon, 32px gutter, then a full-height hairline. The cell is as tall as
+   the header (20 + 32 + 20 = 72px plus the rule on the homepage; 21 + 32 + 21 on profiles). */
+.logo-cell { flex: none; display: flex; align-items: center; padding: 20px 32px; border-right: 1px solid var(--line); }
 .logo-mark { display: block; flex: none; width: 32px; height: 32px; border: 0; border-radius: 0; }
 /*
  * The homepage is ruled cells, every line meeting another: nav | title cell | search + Featured | Top connections.
  * Section rules are .band bottoms (they run through the frame's edges); the search/Featured divider is the Featured
  * cell's left border, so it runs exactly from the title cell's rule to the rule above Top connections.
  */
-.home { flex: 1; display: flex; flex-direction: column; min-width: 0; --row: 12px; } /* --row: the lineup hairline step */
+.home { flex: 1; display: flex; flex-direction: column; min-width: 0; --row: 12px; } /* --row: the title's 12px row step */
 /*
  * Title cell. Title size = min(width fit, height clamp), shared with the tagline as --ts. --fit-w is measured by
  * fitHomeTitle() (main.js) and set on this cell. The clamp keeps the search field above the fold on short screens:
@@ -145,14 +146,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ql { color: var(--muted); margin-right: 6px; }
 .qb { background: none; border: 1px solid var(--chip-off); border-radius: 0; padding: 7px 14px; font: inherit; letter-spacing: inherit; text-transform: inherit; text-decoration: none; color: var(--text); }
 .qb:hover { border-color: var(--film); }
-/* The one nod to the name: a faint height chart behind the "Try" row, 1px hairlines in the divider colour every
-   --lineup-step (12px), anchored to the row's top edge; the row keeps its natural height. CSS only. The chips are
-   opaque so the rules only show between and beside them. No numbers or labels. RULES.lineupNod. */
-.quick.lineup { --lineup-step: 12px; position: relative; isolation: isolate; padding: 12px 32px; margin-top: 12px; } /* hairlines run the cell's full width: frame to divider */
-.quick.lineup::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px var(--lineup-step)); opacity: .6; }
-.quick.lineup .qb { background: var(--bg); }
-.quick.lineup .ql { background: var(--bg); padding: 2px 6px 2px 0; }
 
 /* ---------- search (big on the homepage, nav in the profile header) ---------- */
 .sb { position: relative; }
@@ -183,8 +176,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sn { padding: 12px; color: var(--muted); font: 11px/1.4 var(--mono); letter-spacing: .04em; text-transform: none; }
 
 /* ---------- profile: nav and breadcrumb bands ---------- */
-.pnav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 21px 32px; } /* 21 + the 32px icon + 21 + rule: 75px, as before the icon */
-.logo { display: inline-flex; align-items: center; gap: 12px; flex: none; font-size: 22px; font-weight: 600; letter-spacing: -.03em; text-decoration: none; white-space: nowrap; }
+.pnav { display: flex; justify-content: space-between; align-items: stretch; gap: 24px; padding: 0 32px 0 0; } /* the logo cell sets the height: 21 + 32 + 21 + rule = 75px, as before */
+.pnav .sb-nav { align-self: center; }
+.logo { display: flex; align-items: stretch; flex: none; font-size: 22px; font-weight: 600; letter-spacing: -.03em; text-decoration: none; white-space: nowrap; }
+.pnav .logo-cell { padding-top: 21px; padding-bottom: 21px; }
+.logo-word { align-self: center; padding-left: 32px; }
 .crumbs { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 14px 32px; font: 11px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .crumbs .cur { color: var(--text); }
 .demo { padding: 10px 32px; color: #e6c66a; font: 11px/1.4 var(--mono); letter-spacing: .06em; }

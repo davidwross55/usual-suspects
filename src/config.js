@@ -24,7 +24,6 @@ export const RULES = {
   coStarsConnectionsFirst: true, // Co-stars: lead, then connected co-stars, then billing (false: by TMDB popularity)
   countSequelsSeparately: true, // every film is its own project; false: a TMDB collection counts once
   dampenSequelTies: true, // equal counts: more distinct franchises/projects ranks higher (compareConnections)
-  lineupNod: true, // homepage: faint height-chart hairlines behind the "Try" row (styles.css .quick.lineup)
   latestYears: 5, // homepage Top connections "Latest" window: the last N calendar years
   concurrency: 6,
   /* projects together needed for a click to open the shared-projects drawer; below it, a click opens the profile */
