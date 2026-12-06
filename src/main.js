@@ -179,6 +179,20 @@ function shell() {
   return frame;
 }
 
+/* Split the frame into two panels with a clean break (.pgap, no lines at all). Each panel draws its own frame
+   lines; the upper one ends at its last band's rule, the lower one opens with its own top rule. Returns
+   { top, gap, bottom }; anything already in the frame (the demo banner) moves to the top panel. */
+function splitFrame(frame) {
+  frame.classList.add('split');
+  const top = el('div', 'panel panel-top');
+  top.append(...frame.childNodes);
+  const gap = el('div', 'pgap');
+  gap.setAttribute('aria-hidden', 'true');
+  const bottom = el('div', 'panel panel-end');
+  frame.append(top, gap, bottom);
+  return { top, gap, bottom };
+}
+
 const pad2 = (n) => String(n).padStart(2, '0');
 const years = (a, b) => (a === b ? String(a) : a + '–' + b);
 /* "A × B" where each name links to its own profile. */
@@ -251,7 +265,7 @@ function landing(params = new URLSearchParams()) {
   nav.setAttribute('aria-label', 'Site');
   const tLink = el('a', 'mc-link hnav-link', 'Top connections ↓'); // jumps to the Top connections band
   tLink.href = '#/';
-  nav.append(logoCell(), tLink);
+  nav.append(logoCell(), tLink); // the link sits at the header's right end
 
   /* Two ruled bands: the title cell (headline + tagline), then search | Featured connections. */
   const main = el('main', 'home');
@@ -383,7 +397,10 @@ function landing(params = new URLSearchParams()) {
   };
   tLink.onclick = jump(topBand);
 
-  frame.append(nav, main, topBand, footer());
+  /* Clean break between the top section (nav, title, search + Featured) and Top connections, as on profile pages. */
+  const { top, bottom } = splitFrame(frame);
+  top.append(nav, main);
+  bottom.append(topBand, footer());
   input.focus();
 }
 
@@ -408,15 +425,10 @@ async function profilePage(id) {
      opens with its own top rule, and between them (.pgap) there is only page background. Each panel draws its own
      frame lines, so they end and start at those rules. Until the profile loads, the break is hidden and the panels
      meet, so the frame lines run through. */
-  frame.classList.add('split');
-  const top = el('div', 'panel panel-top');
-  top.append(...frame.childNodes, nav, crumbs, main); // the demo banner, if any, stays first
-  const gap = el('div', 'pgap');
+  const { top, gap, bottom } = splitFrame(frame);
+  top.append(nav, crumbs, main); // after the demo banner, if any
   gap.hidden = true;
-  gap.setAttribute('aria-hidden', 'true');
-  const bottom = el('div', 'panel panel-tl');
   bottom.append(footer());
-  frame.append(top, gap, bottom);
 
   const load = el('div', 'load');
   const lt = el('div', 'lt', 'Loading…');

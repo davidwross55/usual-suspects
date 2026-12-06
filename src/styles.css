@@ -36,16 +36,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* ---------- shell: 48px outer padding, 1px frame, full-bleed bands ---------- */
 .page { padding: 0 48px; overflow-x: clip; min-height: 100vh; }
 .frame { max-width: 1680px; min-height: 100vh; margin: 0 auto; min-width: 0; overflow-x: clip; /* safety net; the real fix is min-width: 0 on every grid/flex ancestor */ border-left: 1px solid var(--line); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
-/* Profile pages split the frame into two panels with a clean break (main.js). Each panel draws the frame's side
-   lines itself; the break between them has no lines at all. */
+/* Both pages split the frame into two panels with a clean break (splitFrame in main.js): homepage top section | Top
+   connections, profile hero | timeline. Each panel draws the frame's side lines itself; the break has no lines. */
 .frame.split { border-left: 0; border-right: 0; }
 .panel { min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
-.panel-tl { flex: 1; }
-.panel-tl > .ft { margin-top: auto; }
-/* The timeline panel opens with its own top rule; with the panel's side borders it makes clean corners. The break
-   above it is 49px, so the rule sits exactly where last round's 50px band put its bottom line. */
+.panel-end { flex: 1; }
+.panel-end > .ft { margin-top: auto; }
+/* The lower panel opens with its own top rule; with the panel's side borders it makes clean corners. The break above
+   it is 49px (the strip header's 50px less the rule). */
 .pgap { height: 49px; }
-.pgap:not([hidden]) + .panel-tl { border-top: 1px solid var(--line); }
+.pgap:not([hidden]) + .panel-end { border-top: 1px solid var(--line); }
 /* A band draws one bottom line, extended past the frame to the viewport edges. */
 .band { position: relative; border-bottom: 1px solid var(--line); }
 .band::after { content: ''; position: absolute; left: -100vw; right: -100vw; bottom: -1px; height: 1px; background: var(--line); pointer-events: none; }
@@ -55,7 +55,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .hnav { display: flex; align-items: stretch; font: 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 /* Nav link: primary colour and a ↓ (it jumps down the page); hover is the shared .mc-link purple + drawn underline.
    No static underline: that is reserved for the active page. 3px above and below gives the underline room. */
-.hnav-link { align-self: center; margin-left: 32px; padding: 3px 0; color: var(--text); }
+.hnav-link { align-self: center; margin: 0 32px 0 auto; padding: 3px 0; color: var(--text); } /* right end, on the nav's 32px padding */
 /* Logo cell (both headers): 32px gutter, the icon, 32px gutter, then a full-height hairline. The cell is as tall as
    the header (20 + 32 + 20 = 72px plus the rule on the homepage; 21 + 32 + 21 on profiles). */
 .logo-cell { flex: none; display: flex; align-items: center; padding: 20px 32px; border-right: 1px solid var(--line); }
