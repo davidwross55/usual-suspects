@@ -53,13 +53,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ---------- homepage ---------- */
 .hnav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 20px 32px; /* 20 + the 32px icon + 20: the same 72px as before the icon */ font: 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
-.hnav-links { display: flex; gap: 32px; }
-.hnav-links a { color: var(--muted); text-decoration: none; padding-bottom: 3px; border-bottom: 1px solid transparent; }
-.hnav-links a.on { color: var(--text); border-bottom-color: var(--text); }
+.hnav-links { display: flex; align-items: center; gap: 32px; }
+.hnav-links a { color: var(--muted); text-decoration: none; }
 .hnav-links a:hover { color: var(--text); }
 .hnav-tag { color: var(--muted); }
-.hnav-end { display: flex; align-items: center; gap: 24px; }
-/* The grid icon: 32px (a multiple of its 16-unit grid, so it stays crisp), square, no border. Sits at the header's right end (homepage) or before the wordmark. */
+/* The grid icon: 32px (a multiple of its 16-unit grid, so it stays crisp), square, no border. Leads the homepage nav (top left) or sits before the wordmark. */
 .logo-mark { display: block; flex: none; width: 32px; height: 32px; border: 0; border-radius: 0; }
 /*
  * The homepage is ruled cells, every line meeting another: nav | title cell | search + Featured | Top connections.

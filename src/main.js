@@ -244,10 +244,8 @@ function landing(params = new URLSearchParams()) {
   const links = el('div', 'hnav-links');
   const tLink = el('a', null, 'Top connections');
   tLink.href = '#/';
-  links.append(tLink);
-  const end = el('div', 'hnav-end');
-  end.append(el('span', 'hnav-tag', 'Film credits, connected'), logoMark());
-  nav.append(links, end);
+  links.append(logoMark(), tLink); // the icon leads the row, at the header's top left
+  nav.append(links, el('span', 'hnav-tag', 'Film credits, connected'));
 
   /* Two ruled bands: the title cell (headline + tagline), then search | Featured connections. */
   const main = el('main', 'home');
