@@ -1,6 +1,6 @@
 const env = (typeof import.meta !== 'undefined' && import.meta.env) || {};
 
-export const APP_NAME = 'Match Cut';
+export const APP_NAME = 'Usual Suspects';
 export const TOKEN = env.VITE_TMDB_TOKEN || '';
 export const BASE = env.VITE_TMDB_BASE || 'https://api.themoviedb.org/3';
 export const IMG = 'https://image.tmdb.org/t/p/';
@@ -24,6 +24,7 @@ export const RULES = {
   coStarsConnectionsFirst: true, // Co-stars: lead, then connected co-stars, then billing (false: by TMDB popularity)
   countSequelsSeparately: true, // every film is its own project; false: a TMDB collection counts once
   dampenSequelTies: true, // equal counts: more distinct franchises/projects ranks higher (compareConnections)
+  lineupNod: true, // homepage: faint height-chart hairlines behind the "Try" row (styles.css .quick.lineup)
   latestYears: 5, // homepage Top connections "Latest" window: the last N calendar years
   concurrency: 6,
   /* projects together needed for a click to open the shared-projects drawer; below it, a click opens the profile */

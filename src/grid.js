@@ -79,16 +79,18 @@ const TYPES = [
 ];
 
 /*
- * Hero name: two balanced lines split at a word boundary (never inside a word), sized to the name column's inner
- * width. Multi-word names: at most 72px; one-word names: one line, up to 96px. Minimum 40px. Re-fit when fonts
- * load and when the column resizes. The name area is a fixed 244px, so this never shifts layout.
+ * Name fitting, shared by the profile hero and the homepage title: two balanced lines split at a word boundary
+ * (never inside a word), sized to the element's inner width. Multi-word: at most maxMulti px; one word: one line,
+ * up to maxSingle px. Minimum `min` px. weight / tracking must match the element's CSS (they set the measuring probe).
  */
-function fitName(h1, name) {
+const HERO_FIT = { maxMulti: 72, maxSingle: 96, min: 40, weight: 600, tracking: '-0.05em' };
+function fitName(h1, name, opts = HERO_FIT) {
+  const { maxMulti, maxSingle, min, weight, tracking } = { ...HERO_FIT, ...opts };
   const cs = getComputedStyle(h1);
   const inner = h1.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   if (inner <= 0) return;
   const probe = document.createElement('span');
-  probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font-size:100px;font-weight:600;letter-spacing:-0.05em;font-family:' + cs.fontFamily;
+  probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font-size:100px;font-weight:' + weight + ';letter-spacing:' + tracking + ';font-family:' + cs.fontFamily;
   document.body.append(probe);
   const width = (t) => {
     probe.textContent = t;
@@ -109,14 +111,30 @@ function fitName(h1, name) {
   }
   const widest = Math.max(...lines.map(width));
   probe.remove();
-  const max = words.length > 1 ? 72 : 96;
-  const size = Math.max(40, Math.min(max, Math.floor(((100 * inner) / widest) * 0.98)));
+  const max = words.length > 1 ? maxMulti : maxSingle;
+  const size = Math.max(min, Math.min(max, Math.floor(((100 * inner) / widest) * 0.98)));
   h1.replaceChildren();
   lines.forEach((l, i) => {
     if (i) h1.append(document.createElement('br'));
     h1.append(l);
   });
   h1.style.fontSize = size + 'px';
+}
+
+/* Fit now, again once web fonts have loaded, and whenever the element's width changes. */
+export function fitText(node, text, opts) {
+  const fit = () => fitName(node, text, opts);
+  requestAnimationFrame(fit);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+  if (window.ResizeObserver) {
+    let lastW = 0;
+    new ResizeObserver(() => {
+      if (node.clientWidth !== lastW) {
+        lastW = node.clientWidth;
+        fit();
+      }
+    }).observe(node);
+  }
 }
 
 /*
@@ -165,18 +183,7 @@ export function hero(profile, strip) {
   const name = el('h1', 'hero-name', profile.name);
   mid.append(name, dl);
   h.append(ph, mid, strip);
-  const fit = () => fitName(name, profile.name);
-  requestAnimationFrame(fit);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
-  if (window.ResizeObserver) {
-    let lastW = 0;
-    new ResizeObserver(() => {
-      if (name.clientWidth !== lastW) {
-        lastW = name.clientWidth;
-        fit();
-      }
-    }).observe(name);
-  }
+  fitText(name, profile.name);
   return h;
 }
 

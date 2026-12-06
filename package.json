@@ -1,5 +1,6 @@
 {
-  "name": "matchcut",
+  "name": "usual-suspects",
+  "description": "Usual Suspects: follow the people who keep making movies together, film by film, from TMDB credits.",
   "private": true,
   "version": "0.1.0",
   "type": "module",

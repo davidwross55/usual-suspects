@@ -1,6 +1,6 @@
-# Match Cut
+# Usual Suspects
 
-Follow a career film by film: a contact-sheet timeline of one person's work, with co-stars, directors, writers, camera, music and producing studio. The key above the timeline filters Film, TV and Minor (low-vote) works. Hover a face for their other films with this person; click to open their page and keep a breadcrumb trail.
+Follow the people who keep making movies together. Usual Suspects shows one person's career film by film: a contact-sheet timeline of their work, with lanes for co-stars, directors, writers, camera, music and producing studio. The key above the timeline filters Film and TV. Click a repeat collaborator to see your shared projects in a side drawer; click anyone else to open their page and keep a breadcrumb trail.
 
 ## Run it
 ```

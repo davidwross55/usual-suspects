@@ -1,4 +1,6 @@
-# Match Cut
+# Usual Suspects
+
+(Renamed from "Match Cut" in Dec 2026. The GitHub repo, the Vercel project and the design canvas still use the old name; internal identifiers such as the `mc-` CSS prefix and the repo folder are unchanged on purpose.)
 
 A browser app for following one person's career film by film. A horizontal contact-sheet timeline shows their works, with lanes for co-stars, directors, writers, camera, music and producing studio. Click a collaborator to open a drawer of your shared projects; click anyone else to open their page, which adds to a breadcrumb trail.
 
@@ -128,7 +130,7 @@ Without `VITE_TMDB_TOKEN` in `.env`, the app runs in **demo mode** using hand-en
   - Inter Tight: display and body (names, titles, headings).
   - JetBrains Mono: data (counts, years, "as Character", sub lines, breadcrumb, footer).
   - League Gothic: **only** labels, via `.lab` (uppercase, 16px, .09em). Lane headings, stat and role labels, key chips, section labels. Never character names or body text.
-- **Homepage** (canvas Homepage board): ruled nav band (Search, Featured, Top connections; "Film credits, connected"), the 220px "Match Cut" wordmark (keep it; the user loves it), a 72px "Search a name" input, then:
+- **Homepage** (canvas Homepage board): ruled nav band (Search, Featured, Top connections; "Film credits, connected"), the "Usual Suspects" title (220px max, the grid unit; set as two lines, "Usual" over "Suspects", by the same `fitText()` rules as profile names, scaling down to 40px; keep the big display treatment, the user loves it), a 72px "Search a name" input, then:
   - "Try" chips: 8 hard-coded people in `src/featured.js` (`TRY`), a mix of vets and rising names, each a link to `#/p/<id>`.
   - "Featured connections": 3 pairs from `src/featured.js` (`FEATURED`). Each row: the count (mono 34px `--film`, zero-padded), "A × B", "Projects together · Actor + Director", and two square "Name →" profile links.
   - Tagline (`TAGLINE` in `src/featured.js`): one line between the title and the search, Inter Tight 24px/400, `--muted`, max-width 640px; 28px below the h1, 56px above the search row.

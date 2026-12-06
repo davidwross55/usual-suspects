@@ -1,9 +1,9 @@
 import './styles.css';
 import './styles/links.css';
-import { APP_NAME, DEMO } from './config.js';
+import { APP_NAME, DEMO, RULES } from './config.js';
 import { search, getProfile } from './data.js';
 import { img } from './tmdb.js';
-import { draw, hero, stripFrame } from './grid.js';
+import { draw, hero, stripFrame, fitText } from './grid.js';
 import { TRY, TAGLINE } from './featured.js';
 import { connectionWindows, rankWindow } from './model.js';
 import CONNECTIONS from './topConnections.json';
@@ -176,6 +176,7 @@ function pairName(a, b, cls) {
 /* ---------- landing ---------- */
 function landing(params = new URLSearchParams()) {
   state.token++;
+  document.title = APP_NAME;
   const frame = shell();
 
   const nav = el('nav', 'band hnav');
@@ -191,12 +192,15 @@ function landing(params = new URLSearchParams()) {
   nav.append(links, el('span', 'hnav-tag', 'Film credits, connected'));
 
   const main = el('main', 'band home');
-  main.append(el('h1', 'home-title', APP_NAME), el('p', 'home-tag', TAGLINE));
+  /* Homepage title: same fitting rules as profile names (word split, 220px max = one grid unit, 40px min). */
+  const title = el('h1', 'home-title', APP_NAME);
+  fitText(title, APP_NAME, { maxMulti: 220, maxSingle: 220, min: 40, weight: 500, tracking: '-0.065em' });
+  main.append(title, el('p', 'home-tag', TAGLINE));
   const row = el('div', 'home-row');
 
   const left = el('div', 'home-search');
   const { box, input } = searchBox('big');
-  const q = el('div', 'quick');
+  const q = el('div', 'quick' + (RULES.lineupNod ? ' lineup' : ''));
   q.append(el('span', 'ql', 'Try'));
   TRY.forEach((p) => {
     const a = el('a', 'qb', p.name);
@@ -328,6 +332,7 @@ function landing(params = new URLSearchParams()) {
 /* ---------- profile ---------- */
 async function profilePage(id) {
   const my = ++state.token;
+  document.title = APP_NAME; // until the profile loads
   const frame = shell();
 
   const nav = el('header', 'band pnav');
@@ -369,6 +374,8 @@ async function profilePage(id) {
     return;
   }
   if (my !== state.token) return;
+
+  document.title = profile.name + ' | ' + APP_NAME;
 
   // trail handling
   const at = state.trail.findIndex((t) => String(t.id) === String(profile.id));
