@@ -27,7 +27,4 @@ export const RULES = {
   concurrency: 6,
   /* projects together needed for a click to open the shared-projects drawer; below it, a click opens the profile */
   minTogetherForDrawer: 2,
-  /* homepage Top connections (src/pairings.js, scripts/build-top-connections.mjs): TMDB popularity floor. ALL CAST +
-     CREW needs both people above it; a role pairing needs at least one. */
-  topConnectionsMinPopularity: 1.5,
 };

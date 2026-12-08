@@ -1,78 +1,126 @@
-/* Role-pair classification and counting (src/pairings.js). Plain node:assert. */
+/* The one counting rule, role pairings, URL state and the filter sentence (src/pairings.js). Plain node:assert. */
 import assert from 'node:assert/strict';
-import { BIT, filmRoles, pairBits, classifyFilm, isShort, rankPairs, connectionWindows, PAIRINGS } from '../src/pairings.js';
+import {
+  BIT, filmRoles, pairBits, classifyFilm, isShort, isCountedCast, isCountedCrew, summarize, rankPairs, pairSummary,
+  connectionWindows, PAIRINGS, pairingById, sentence, parseTopParams, serializeTopParams,
+} from '../src/pairings.js';
+import { indexProfile, projectsWith, rankedConnections } from '../src/model.js';
 
 const cast = (id, order, extra = {}) => ({ id, order, character: 'X', gender: 2, ...extra });
 const crew = (id, job) => ({ id, job });
 
-/* One film: Director 1 (and co-director 9), top-billed 2 and 3, low-billed 4, Original Music Composer 5,
-   "Music" 6, Editor 7, a Self cameo 8. */
+/* ---- excluded credit types ---- */
+assert.equal(isCountedCast({ character: 'Mills' }), true);
+assert.equal(isCountedCast({ character: 'Self' }), false);
+assert.equal(isCountedCast({ character: 'Himself - Host' }), false);
+assert.equal(isCountedCast({ character: 'Tyler (archive footage)' }), false);
+assert.equal(isCountedCast({ character: 'Brad Pitt (uncredited)' }), false);
+assert.equal(isCountedCast({ character: '' }), true, 'a blank character is still a credited cast entry');
+assert.equal(isCountedCrew({ job: 'Editor' }), true);
+assert.equal(isCountedCrew({ job: 'Producer' }), false, 'only key crew jobs count');
+assert.equal(isCountedCrew({ job: 'Casting' }), false);
+
+/* One film: director 1 (and co-director 9), actors 2 (lead), 3 (actress), 4 (billed 40th), composer 5 (original
+   music), 6 ("Music"), editor 7, a Self cameo 8, an uncredited cameo 10, a producer 11. */
 const film = {
   runtime: 120,
   credits: {
-    cast: [cast(2, 0), cast(3, 1, { gender: 1 }), cast(4, 10), cast(8, 2, { character: 'Himself' })],
-    crew: [crew(1, 'Director'), crew(9, 'Director'), crew(5, 'Original Music Composer'), crew(6, 'Music'), crew(7, 'Editor')],
+    cast: [cast(2, 0), cast(3, 1, { gender: 1 }), cast(4, 40), cast(8, 2, { character: 'Himself' }), cast(10, 3, { character: 'Bartender (uncredited)' })],
+    crew: [crew(1, 'Director'), crew(9, 'Director'), crew(5, 'Original Music Composer'), crew(6, 'Music'), crew(7, 'Editor'), crew(11, 'Producer')],
   },
 };
-
 {
   const r = filmRoles(film);
-  assert.deepEqual([...r.dir].sort(), [1, 9]);
-  assert.deepEqual([...r.actor].sort(), [2, 3], 'top-billed = order <= RULES.topBilledOrder (4); Self is never cast');
-  assert.deepEqual([...r.comp], [5], 'composer = Original Music Composer only');
-  assert.equal(r.other.get(3), 'Actress', 'the original rule genders cast');
-  assert.equal(r.other.get(6), 'Composer', 'the original rule still counts the "Music" job');
-  assert.equal(r.other.has(8), false, 'Self/archive roles are dropped');
-
-  assert.equal(pairBits(r, 1, 2), BIT.ALL_A | BIT.AD_B, 'director + top-billed actor: ALL and Actor + Director (b is the actor)');
-  assert.equal(pairBits(r, 2, 3), BIT.AA, 'two top-billed actors: Actor + Actor only (no director in the pair)');
-  assert.equal(pairBits(r, 1, 4), BIT.ALL_A, 'a low-billed actor counts for ALL, not for Actor + Director');
-  assert.equal(pairBits(r, 1, 5), BIT.ALL_A | BIT.DC_A, 'director + original-music composer');
-  assert.equal(pairBits(r, 1, 6), BIT.ALL_A, 'a "Music" credit counts for ALL only');
-  assert.equal(pairBits(r, 1, 7), BIT.ALL_A, 'editor: ALL only');
-  assert.equal(pairBits(r, 1, 9), 0, 'co-directors are not a pair');
-  assert.equal(pairBits(r, 2, 4), 0, 'a top-billed and a low-billed actor are not an Actor + Actor pair');
-  assert.equal(pairBits(r, 2, 2), 0, 'a pair is two different people');
-  assert.equal(pairBits(r, 5, 6), 0, 'two composers are no pairing');
-
+  assert.deepEqual([...r.keys()].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 9], 'no Self, no uncredited, no producer');
+  const R = (id) => r.get(id).roles;
+  assert.equal(pairBits(R(1), R(2)), BIT.ALL | BIT.AD_B, 'director + lead: any two people, and actors + directors (b acted)');
+  assert.equal(pairBits(R(2), R(4)), BIT.ALL | BIT.AA, 'billing never matters: the 40th-billed actor pairs with the lead');
+  assert.equal(pairBits(R(1), R(4)), BIT.ALL | BIT.AD_B);
+  assert.equal(pairBits(R(1), R(5)), BIT.ALL | BIT.DC_A, 'director + original-music composer');
+  assert.equal(pairBits(R(1), R(6)), BIT.ALL | BIT.DC_A, 'a "Music" credit is a composer too (one rule)');
+  assert.equal(pairBits(R(1), R(9)), BIT.ALL, 'co-directors: any two people, no role pairing');
+  assert.equal(pairBits(R(5), R(7)), BIT.ALL, 'composer + editor: any two people only');
   const pairs = classifyFilm(film);
-  assert.equal(pairs.get('1-2').bits, BIT.ALL_A | BIT.AD_B);
-  assert.equal(pairs.get('2-3').bits, BIT.AA);
-  assert.equal(pairs.get('1-3').other, 'Actress');
-  assert.equal(pairs.has('1-9'), false);
-  assert.equal(pairs.has('1-8'), false, 'no Self pairs');
-  assert.equal(pairs.has('2-4'), false);
+  assert.equal(pairs.get('3-4').la, 'Actress', 'display roles are gendered');
+  assert.equal(pairs.has('1-8') || pairs.has('1-10') || pairs.has('1-11'), false, 'Self, uncredited and producers never pair');
+  assert.deepEqual([...classifyFilm(film, (id) => id === 7).keys()].sort(), ['1-7', '2-7', '3-7', '4-7', '5-7', '6-7', '7-9'], 'anchor: only pairs with a seed');
 }
-
-/* A director who also stars (Eastwood in Unforgiven): with a top-billed co-star they are both Actor + Director
-   and Actor + Actor; the original rule's "other" must not be a director. */
+/* a director who also acts: with a co-star, both role pairings */
 {
-  const f = { credits: { cast: [cast(10, 0), cast(11, 1)], crew: [crew(10, 'Director')] } };
-  const r = filmRoles(f);
-  assert.equal(pairBits(r, 10, 11), BIT.ALL_A | BIT.AD_B | BIT.AA);
+  const r = filmRoles({ credits: { cast: [cast(10, 0), cast(11, 1)], crew: [crew(10, 'Director')] } });
+  assert.equal(pairBits(r.get(10).roles, r.get(11).roles), BIT.ALL | BIT.AD_B | BIT.AA);
 }
 
-/* Shorts: runtime known and under 40 minutes. */
+/* ---- shorts ---- */
 assert.equal(isShort({ runtime: 22 }), true);
 assert.equal(isShort({ runtime: 40 }), false);
 assert.equal(isShort({ runtime: 0 }), false, 'unknown runtime is kept');
+assert.equal(classifyFilm({ ...film, runtime: 13 }).size, 0, 'a short counts for no pair');
 
-/* Counting: a pair counts only the films of the chosen pairing; rows list the first role first. */
+/* ---- the counting function: sequels separately, franchise units for ties ---- */
+{
+  const s = summarize([{ year: 2001, unit: 'c1' }, { year: 2002, unit: 'c1' }, { year: 2004, unit: 'f3' }]);
+  assert.deepEqual(s, { projects: 3, distinct: 2, first: 2001, last: 2004 }, 'two sequels are two projects, one franchise unit');
+  assert.deepEqual(summarize([{ first: 2019, last: 2023, unit: 't7' }]), { projects: 1, distinct: 1, first: 2019, last: 2023 }, 'a series spanning years is one project');
+}
+
+/* ---- the profile uses the same rule: TV once, shorts and uncredited root credits never count ---- */
+{
+  const P = (id, name, role = 'as X') => [id, name, null, role, 2];
+  const mk = (id, kind, d, extra = {}) => ({ id, kind, title: id, d, ppl: [P(5, 'Pal')], collection: null, companies: [], lanes: { cast: [], dir: [], wri: [], dp: [], mu: [] }, ...extra });
+  const prof = indexProfile({ id: 1, name: 'Root', works: [
+    mk('m1', 'film', 2001),
+    mk('m2', 'film', 2003, { collection: { id: 9, name: 'Saga Collection' } }),
+    mk('m3', 'film', 2004, { collection: { id: 9, name: 'Saga Collection' } }),
+    mk('t1', 'tv', 2010, { seasons: [{ n: 1 }, { n: 2 }] }), // one series, however many seasons
+    mk('m4', 'film', 2012, { counts: false }), // a short, or the root uncredited
+  ] });
+  const vis = new Set(prof.works.map((w) => w.id));
+  const groups = projectsWith(prof, 5, vis);
+  assert.deepEqual(groups.map((g) => g.key), ['m1', 'm2', 'm3', 't1'], 'sequels separate, the series once, the uncounted work left out');
+  const r = rankedConnections(prof, vis)[0];
+  assert.deepEqual([r.projects, r.distinct, r.first, r.last], [4, 3, 2001, 2010], 'same summarize() as the homepage');
+}
+
+/* ---- ranking and role pairings on stored pairs ---- */
 {
   const W = Object.fromEntries(connectionWindows(2026).map((w) => [w.id, w]));
   const A = { id: 1, name: 'Dee Rector' };
   const B = { id: 2, name: 'Act Tress', g: 1 };
-  const AD = BIT.AD_B | BIT.ALL_A; // a directs, b is top-billed
-  const pairs = [{ a: A, b: B, other: 'Actress', films: [[1990, 0, AD], [1995, 0, AD], [1998, 0, BIT.ALL_A], [2001, 0, BIT.ALL_A]] }];
-  const all = rankPairs(pairs, W.all, 'all');
-  assert.equal(all[0].projects, 4);
-  assert.deepEqual([all[0].a.name, ...all[0].roles], ['Dee Rector', 'Director', 'Actress']);
-  const ad = rankPairs(pairs, W.all, 'actor-director');
-  assert.equal(ad[0].projects, 2, 'Actor + Director counts only the films where she was top-billed');
-  assert.deepEqual([ad[0].a.name, ...ad[0].roles], ['Act Tress', 'Actress', 'Director'], 'the actor comes first');
-  assert.equal(rankPairs(pairs, W['2000s'], 'actor-director').length, 0, 'below 2 in the window: no row');
-  assert.equal(rankPairs(pairs, W.all, 'actor-actor').length, 0);
-  assert.deepEqual(PAIRINGS.map((p) => p.id), ['all', 'actor-director', 'actor-actor', 'director-composer']);
+  const AD = BIT.ALL | BIT.AD_B; // a directed, b acted
+  const pair = { a: A, b: B, r: ['Director', 'Actress'], films: [[1990, 0, AD], [1995, 0, AD], [1998, 0, BIT.ALL], [2001, 0, BIT.ALL]] };
+  const all = pairSummary(pair, W.all, 'all');
+  assert.deepEqual([all.projects, all.a.name, ...all.roles], [4, 'Dee Rector', 'Director', 'Actress']);
+  const ad = rankPairs([pair], W.all, 'actor-director');
+  assert.deepEqual([ad[0].projects, ad[0].a.name, ...ad[0].roles], [2, 'Act Tress', 'Actress', 'Director'], 'the actor comes first');
+  assert.equal(rankPairs([pair], W['2000s'], 'actor-director').length, 0, 'below 2 in the era: no row');
+  assert.equal(rankPairs([pair], W.all, 'actor-actor').length, 0);
+}
+
+/* ---- URL state ---- */
+{
+  const eras = connectionWindows(2026).map((w) => w.id);
+  const q = (s) => new URLSearchParams(s);
+  assert.deepEqual(parseTopParams(q(''), eras), { decade: 'all', pairing: 'all' });
+  assert.deepEqual(parseTopParams(q('decade=1990s&pairing=actor-actor'), eras), { decade: '1990s', pairing: 'actor-actor' });
+  assert.deepEqual(parseTopParams(q('decade=1890s&pairing=grips'), eras), { decade: 'all', pairing: 'all' }, 'invalid values fall back');
+  assert.deepEqual(parseTopParams(q('decade=latest'), eras), { decade: 'all', pairing: 'all' }, 'old Latest links fall back');
+  assert.equal(serializeTopParams({ decade: 'all', pairing: 'all' }), '#/', 'defaults omitted');
+  assert.equal(serializeTopParams({ decade: '1990s', pairing: 'all' }), '#/?decade=1990s');
+  assert.equal(serializeTopParams({ decade: 'all', pairing: 'director-composer' }), '#/?pairing=director-composer');
+  assert.equal(serializeTopParams({ decade: '2020s', pairing: 'actor-director' }), '#/?decade=2020s&pairing=actor-director');
+  const round = { decade: '1970s', pairing: 'actor-actor' };
+  assert.deepEqual(parseTopParams(q(serializeTopParams(round).slice(3)), eras), round, 'round trip');
+}
+
+/* ---- the filter sentence ---- */
+{
+  const W = Object.fromEntries(connectionWindows(2026).map((w) => [w.id, w]));
+  assert.deepEqual(PAIRINGS.map((p) => p.phrase), ['any two people', 'actors + directors', 'actors + actors', 'directors + composers']);
+  assert.deepEqual(connectionWindows(2026).map((w) => w.phrase), ['of all time', 'in the 2020s', 'in the 2010s', 'in the 2000s', 'in the 1990s', 'in the 1980s', 'in the 1970s', 'in the 1960s']);
+  assert.equal(sentence(pairingById('actor-director'), W['1990s']), 'Most projects together between actors + directors in the 1990s');
+  assert.equal(sentence(pairingById('all'), W.all), 'Most projects together between any two people of all time');
+  for (const p of PAIRINGS) for (const w of Object.values(W)) assert.ok(!sentence(p, w).endsWith('.'), 'no period');
 }
 
 console.log('pairing classification tests passed');

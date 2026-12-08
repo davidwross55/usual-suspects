@@ -39,16 +39,16 @@ The proxy only forwards GET requests for `person/`, `movie/`, `tv/`, `search/per
 
 ## Refreshing the homepage connections
 
-The homepage's "Featured connections" counts and "Top connections" table (every era x pairing) come from `src/topConnections.json`, which is generated, not live. The role classification and counting live in `src/pairings.js`, which both the script and the page use. Rebuild it by hand when you want fresh numbers:
+The homepage's "Featured connections" counts and "Top connections" table (every era x pairing) come from `src/topConnections.json`, which is generated, not live. The counting rule lives in `src/pairings.js`, which the script, the homepage and the profile pages all use. Rebuild it by hand when you want fresh numbers:
 
 ```sh
 node scripts/build-top-connections.mjs
 ```
 
 - It needs a TMDB token: `TMDB_TOKEN` in the environment, or `VITE_TMDB_TOKEN` in `.env`. The token is never printed.
-- It takes about 4 minutes and about 9,000 calls. It prints the strongest pairs the popularity floor keeps out, which top-20 lists change when shorts are left out, the number of qualifying pairs per era x pairing (warning below 20), and the all-time top 10 of each pairing.
-- A decade needs at least 8 ALL CAST + CREW pairs to get a button on the homepage, and every era x pairing should have 20+ pairs (the table shows up to 20). If one comes up short, add names from that era and role to the seed list and re-run.
-- Edit the seed names at the top of the script, the featured pairs and quick picks in `src/featured.js`, and the floor in `RULES.topConnectionsMinPopularity` (`src/config.js`). Commit the regenerated JSON.
+- It takes about a minute and about 9,000 calls (more if TMDB rate-limits). It prints the call count and runtime, the Featured counts, the number of qualifying pairs per era x pairing (warning below 20), and the all-time top 10 of each pairing. There is no popularity floor: the table ranks most projects together, and a pair needs one of its two people on the seed list.
+- A decade needs at least 8 any-two-people pairs to get a button on the homepage, and every era x pairing should have 20+ pairs (the table shows up to 20). If one comes up short, add names from that era and role to the seed list and re-run.
+- Edit the seed names at the top of the script, the featured pairs and quick picks in `src/featured.js`. Commit the regenerated JSON.
 
 ## Design system: Link
 

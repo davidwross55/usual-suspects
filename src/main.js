@@ -4,9 +4,8 @@ import { APP_NAME, DEMO, RULES } from './config.js';
 import { search, getProfile } from './data.js';
 import { img } from './tmdb.js';
 import { draw, hero, stripFrame, fitName } from './grid.js';
-import { TRY, TAGLINE } from './featured.js';
-import { PAIRINGS, pairingById, rankPairs, connectionWindows } from './pairings.js';
-import CONNECTIONS from './topConnections.json';
+import { TRY, TAGLINE, FEATURED } from './featured.js';
+import { PAIRINGS, rankPairs, pairSummary, connectionWindows, parseTopParams, serializeTopParams, ALL_TIME } from './pairings.js';
 
 const app = document.getElementById('app');
 const HINT = 'Click a collaborator tile or a ringed face to see shared projects · click any other face to open their page';
@@ -15,6 +14,9 @@ const HINT = 'Click a collaborator tile or a ringed face to see shared projects 
 const state = { trail: [], show: { film: true, tv: true }, castExpanded: false, order: 'chrono', token: 0 };
 /* Esc closes the drawer of the current profile page (set per page, cleared on the homepage). */
 let onEsc = null;
+/* The homepage's back/forward handler for its Top connections selects (null off the homepage). */
+let homeSync = null;
+let lastHash = null;
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && onEsc) onEsc(e);
 });
@@ -286,86 +288,78 @@ function landing(params = new URLSearchParams()) {
   });
   left.append(box, q);
 
-  /* Featured connections: counts come from src/topConnections.json (built by scripts/build-top-connections.mjs). */
+  /* Featured connections: names now, counts once src/topConnections.json has loaded (the same counting function,
+     pairSummary in src/pairings.js, as the table below and the profile drawer). */
   const feat = el('section', 'feat');
   feat.setAttribute('aria-labelledby', 'feat-h');
   const fh = el('h2', 'feat-h', 'Featured connections');
   fh.id = 'feat-h';
   feat.append(fh);
-  CONNECTIONS.featured.forEach((p) => {
+  const featRows = FEATURED.map((f) => {
     const r = el('div', 'feat-row');
     const top = el('div', 'feat-top');
-    top.append(el('div', 'feat-n', pad2(p.count)), pairName(p.a, p.b, 'feat-pair'));
-    const note = el('div', 'feat-note', 'Projects together' + (p.roles.length ? ' · ' + p.roles.join(' + ') : ''));
+    const n = el('div', 'feat-n skel', '00');
+    top.append(n, pairName(f.a, f.b, 'feat-pair'));
+    const note = el('div', 'feat-note', 'Projects together');
     r.append(top, note);
     feat.append(r);
+    return { f, n, note };
   });
   row.append(left, feat);
   main.append(head, row);
 
   /* Top connections: precomputed pairs (scripts/build-top-connections.mjs), ranked here by src/pairings.js for the
-     chosen era and pairing; no TMDB calls. Eras with fewer than minRows ALL pairs get no button. Both choices live in
-     the hash (#/?decade=1990s&pairing=actor-actor; defaults omitted). 10 rows, then up to 20 with Show more. */
+     chosen pairing and era; no TMDB calls. The filter is one sentence with two native selects:
+     "Most projects together between [pairing] [era]". Both live in the hash (#/?decade=1990s&pairing=actor-actor;
+     defaults omitted); a choice pushes a history entry, and back/forward restore it (homeSync). 10 rows, then up to
+     20 with Show more. The data is a separate chunk, loaded with import() when the homepage mounts. */
   const topBand = el('section', 'band topc');
   topBand.setAttribute('aria-labelledby', 'topc-h');
   const th = el('div', 'topc-head');
   const h = el('h2', null, 'Top connections');
   h.id = 'topc-h';
-  const caption = el('div', 'topc-note');
-  th.append(h, caption);
-  const C = CONNECTIONS.counts;
-  const wins = connectionWindows(new Date().getFullYear()).filter((w) => w.id === 'all' || (C.all[w.id] || 0) >= CONNECTIONS.method.minRows);
-  let current = wins.find((w) => w.id === params.get('decade')) || wins[0];
-  let pairing = pairingById(params.get('pairing'));
+  const status = el('div', 'topc-note'); // the results header: announces the count after a choice
+  status.setAttribute('aria-live', 'polite');
+  th.append(h, status);
+
+  const eras = connectionWindows(new Date().getFullYear());
+  let wins = eras; // narrowed to eras with at least minRows pairs once the data is in
+  let sel = parseTopParams(params, eras.map((w) => w.id));
   let shown = 10;
-  const rankedFor = (w, pr, limit = Infinity) => rankPairs(CONNECTIONS.pairs, w, pr.id, { limit });
+  let data = null;
 
-  /* ERA: the radiogroup in the Order toggle's square style, as before. */
-  const seg = el('div', 'seg decades');
-  seg.setAttribute('role', 'radiogroup');
-  seg.setAttribute('aria-labelledby', 'topc-era');
-  const radios = wins.map((w) => {
-    const b = el('button', 'lab', w.label);
-    b.type = 'button';
-    b.setAttribute('role', 'radio');
-    b.onclick = () => choose(w, false);
-    seg.append(b);
-    return b;
-  });
-  /* Arrow keys move the choice (radiogroup); Home/End jump to the ends. */
-  seg.onkeydown = (e) => {
-    const i = wins.indexOf(current);
-    const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: wins.length - 1 }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    choose(wins[(to + wins.length) % wins.length], true);
+  /* The sentence. Each select is a token: primary text, purple underline, a muted ▾, sized to its selected text. */
+  const sentenceBox = el('div', 'topc-filter');
+  const p = el('p', 'topc-sentence');
+  const token = (label, options, onPick) => {
+    const wrap = el('span', 'tok');
+    const s = el('select');
+    s.setAttribute('aria-label', label);
+    options.forEach(([value, text]) => {
+      const o = el('option', null, text);
+      o.value = value;
+      s.append(o);
+    });
+    s.onchange = () => onPick(s.value);
+    wrap.append(s, el('span', 'tok-caret', '▾'));
+    wrap.firstChild.setAttribute('aria-describedby', 'topc-lead');
+    return { wrap, s };
   };
-  const filterRow = (id, label, control) => {
-    const r = el('div', 'topc-filter');
-    const eb = el('div', 'topc-eb', label);
-    eb.id = id;
-    r.append(eb, control);
-    return r;
+  const pairTok = token('Pairing', PAIRINGS.map((x) => [x.id, x.phrase]), (v) => pick({ ...sel, pairing: v }));
+  const eraTok = token('Era', eras.map((w) => [w.id, w.phrase]), (v) => pick({ ...sel, decade: v }));
+  const lead = el('span', 'topc-lead', 'Most projects together between');
+  lead.id = 'topc-lead';
+  p.append(lead, ' ', pairTok.wrap, ' ', eraTok.wrap);
+  sentenceBox.append(p);
+  /* field-sizing: content sizes a select to its text where supported; elsewhere, measure the selected text. */
+  const fits = CSS.supports('field-sizing', 'content');
+  const sizeTok = (t) => {
+    if (fits) return;
+    const m = el('span', 'tok-measure', t.s.options[t.s.selectedIndex]?.text || '');
+    t.wrap.append(m);
+    t.s.style.width = Math.ceil(m.getBoundingClientRect().width) + 'px';
+    m.remove();
   };
-
-  /* PAIRING: the Film/TV key chips (square, bordered, filled square when on). Single-select, one always on; a
-     pairing with no pairs in the current era is dimmed and disabled. */
-  const pchips = el('div', 'kcs');
-  pchips.setAttribute('role', 'group');
-  pchips.setAttribute('aria-labelledby', 'topc-pairing');
-  const pbtns = PAIRINGS.map((pr) => {
-    const b = el('button', 'kc lab pairing');
-    b.type = 'button';
-    b.append(el('i', 'ks'), pr.label);
-    b.onclick = () => {
-      if (b.disabled || pr === pairing) return;
-      pairing = pr;
-      shown = 10;
-      update(true);
-    };
-    pchips.append(b);
-    return b;
-  });
 
   const table = el('div', 'topc-table');
   table.setAttribute('role', 'table');
@@ -380,27 +374,55 @@ function landing(params = new URLSearchParams()) {
   const rowsBox = el('div', 'topc-rows');
   table.append(hr, rowsBox);
 
-  /* Show 10 more (up to 20), then Show less. Changing either filter resets to 10. */
+  /* Show 10 more (up to 20), then Show less. Changing either select resets to 10. */
   const moreRow = el('div', 'topc-more');
   const moreBtn = el('button', 'kc lab topc-more-b');
   moreBtn.type = 'button';
   moreBtn.onclick = () => {
     shown = shown > 10 ? 10 : 20;
-    update(false);
+    render(false);
   };
   moreRow.append(moreBtn);
+  moreRow.hidden = true;
+  const src = el('div', 'topc-src');
 
-  function update(animate) {
-    pbtns.forEach((b, i) => {
-      const pr = PAIRINGS[i];
-      const n = rankedFor(current, pr).length;
-      b.disabled = n === 0;
-      b.setAttribute('aria-pressed', String(pr === pairing));
-      b.title = n === 0 ? 'No pairs in ' + (current.id === 'all' ? 'any era' : 'the ' + current.label) : '';
+  /* Loading: ten skeleton rows at the real row height, so nothing moves when the data lands. */
+  const skeleton = () => {
+    rowsBox.replaceChildren(...Array.from({ length: 10 }, () => {
+      const r = el('div', 'topc-row skel-row');
+      r.setAttribute('aria-hidden', 'true');
+      ['tc-rank', 'tc-pair', 'tc-roles', 'tc-n', 'tc-yrs'].forEach((c) => r.append(el('div', c, el('i', 'skel-bar'))));
+      return r;
+    }));
+    status.textContent = 'Loading…';
+  };
+  const failed = () => {
+    const line = el('div', 'topc-empty');
+    const retry = el('button', 'mc-link topc-retry', 'Retry');
+    retry.type = 'button';
+    retry.onclick = load;
+    line.append('Top connections could not be loaded. ', retry);
+    rowsBox.replaceChildren(line);
+    status.textContent = '';
+    featRows.forEach((r) => {
+      r.n.classList.remove('skel');
+      r.n.textContent = '–';
     });
-    const all = rankedFor(current, pairing, 20);
+  };
+
+  const rankedFor = (w, prId, limit = Infinity) => rankPairs(data.pairs, w, prId, { limit });
+  function render(animate) {
+    pairTok.s.value = sel.pairing;
+    eraTok.s.value = sel.decade;
+    sizeTok(pairTok);
+    sizeTok(eraTok);
+    if (!data) return;
+    const win = wins.find((w) => w.id === sel.decade) || wins[0];
+    /* a pairing with no pairs in this era can't be picked */
+    [...pairTok.s.options].forEach((o) => (o.disabled = !rankedFor(win, o.value, 1).length));
+    const all = rankedFor(win, sel.pairing, 20);
+    const total = data.counts[sel.pairing]?.[win.id] ?? all.length;
     const ranked = all.slice(0, shown);
-    caption.textContent = current.caption + (pairing.id === 'all' ? ' · well-known names only' : ' · ' + pairing.label.toLowerCase() + ' · at least one well-known name');
     const rows = ranked.map((t) => {
       const r = el('div', 'topc-row');
       r.setAttribute('role', 'row');
@@ -416,45 +438,65 @@ function landing(params = new URLSearchParams()) {
       });
       return r;
     });
-    if (!rows.length) rows.push(el('div', 'topc-empty', 'No ' + (pairing.id === 'all' ? '' : pairing.label.toLowerCase() + ' ') + 'pairs with 2+ projects together in this era'));
+    if (!rows.length) rows.push(el('div', 'topc-empty', 'No pairs yet for this combination.'));
     rowsBox.replaceChildren(...rows);
     moreRow.hidden = all.length <= 10;
     moreBtn.textContent = shown > 10 ? 'Show less' : 'Show ' + Math.min(10, all.length - 10) + ' more';
-    const q = new URLSearchParams();
-    if (current.id !== 'all') q.set('decade', current.id);
-    if (pairing.id !== 'all') q.set('pairing', pairing.id);
-    history.replaceState(null, '', '#/' + (q.toString() ? '?' + q : ''));
+    status.textContent = total ? 'Top ' + ranked.length + ' of ' + total.toLocaleString('en-US') + ' pairs' : 'No pairs';
     if (animate) {
       rowsBox.classList.remove('swap');
       void rowsBox.offsetWidth; // restart the crossfade
       rowsBox.classList.add('swap');
     }
   }
-  function choose(w, focus) {
-    const changed = w !== current;
-    current = w;
-    radios.forEach((b, i) => {
-      const on = wins[i] === w;
-      b.setAttribute('aria-checked', String(on));
-      b.setAttribute('aria-pressed', String(on)); // shares the Order toggle's styling
-      b.tabIndex = on ? 0 : -1;
-    });
-    if (focus) radios[wins.indexOf(w)].focus();
-    if (changed) shown = 10;
-    /* the selected pairing has no pairs in this era: back to ALL CAST + CREW */
-    if (!rankedFor(current, pairing, 1).length) pairing = PAIRINGS[0];
-    update(changed);
+  /* A choice from the selects: new history entry, rows back to 10. An era that empties the pairing falls back. */
+  function pick(next) {
+    if (data) {
+      const win = wins.find((w) => w.id === next.decade) || wins[0];
+      if (!rankedFor(win, next.pairing, 1).length) next = { ...next, pairing: 'all' };
+    }
+    sel = next;
+    shown = 10;
+    const hash = serializeTopParams(sel);
+    if (location.hash !== hash && !(hash === '#/' && !location.hash)) history.pushState(null, '', hash);
+    lastHash = location.hash;
+    render(true);
+  }
+  /* Back/forward within the homepage: restore both selects without rebuilding the page. */
+  homeSync = (q) => {
+    const next = parseTopParams(q, wins.map((w) => w.id));
+    if (next.decade === sel.decade && next.pairing === sel.pairing) return;
+    sel = next;
+    shown = 10;
+    render(true);
+  };
+
+  const mine = state.token; // landing() bumped it; a newer page makes this one stale
+  function load() {
+    skeleton();
+    import('./topConnections.json')
+      .then((m) => {
+        if (mine !== state.token) return; // left the homepage meanwhile
+        data = m.default;
+        wins = eras.filter((w) => w.id === 'all' || (data.counts.all[w.id] || 0) >= data.method.minRows);
+        [...eraTok.s.options].forEach((o) => !wins.some((w) => w.id === o.value) && o.remove());
+        if (!wins.some((w) => w.id === sel.decade)) sel = { ...sel, decade: 'all' };
+        featRows.forEach(({ f, n, note }) => {
+          const pair = data.pairs.find((x) => x.a.id === Math.min(f.a.id, f.b.id) && x.b.id === Math.max(f.a.id, f.b.id));
+          const s = pair && pairSummary(pair, ALL_TIME, 'all');
+          n.classList.remove('skel');
+          n.textContent = pad2(s ? s.projects : 0);
+          if (s) note.textContent = 'Projects together · ' + (s.a.id === f.a.id ? s.roles : [...s.roles].reverse()).join(' + ');
+        });
+        src.textContent = 'Counted from TMDB credits on ' + data.generatedAt + ': films with ' + data.method.minVotes + '+ votes, no documentaries, no shorts under ' + data.method.minRuntime + ' minutes. Two people count a project when both are credited on it as cast (any billing) or as director, writer, cinematographer, composer or editor; Self, archive footage and uncredited roles never count. Sequels count separately. A pair needs at least one of ' + data.method.seeds + ' seed names. Ties go to the pair with more distinct projects (franchises count once), then the most recent.';
+        render(false);
+      })
+      .catch(failed);
   }
 
-  topBand.append(
-    th,
-    filterRow('topc-era', 'Era', seg),
-    filterRow('topc-pairing', 'Pairing', pchips),
-    table,
-    moreRow,
-    el('div', 'topc-src', 'Counted from TMDB credits on ' + CONNECTIONS.generatedAt + ', films with ' + CONNECTIONS.method.minVotes + '+ votes, no documentaries, no shorts under ' + CONNECTIONS.method.minRuntime + ' minutes. All cast + crew: a director plus an actor, composer, editor, cinematographer or writer on the same film, both well-known. Role pairings count only the films where one person had each role (actors: top-billed; composer: original music), and need one well-known name. Sequels count separately. Ties go to the pair with more distinct projects (franchises count once), then the most recent.')
-  );
-  choose(current, false);
+  topBand.append(th, sentenceBox, table, moreRow, src);
+  render(false);
+  load();
 
   const jump = (target) => (e) => {
     e.preventDefault();
@@ -684,7 +726,13 @@ async function profilePage(id) {
 
 /* ---------- router ---------- */
 function route() {
+  if (location.hash === lastHash) return; // a hashchange and a popstate for the same step
+  lastHash = location.hash;
   const m = location.hash.match(/^#\/p\/([^?]+)(?:\?(.*))?$/);
+  const q = location.hash.match(/^#?\/?\?(.*)$/);
+  /* Back/forward between Top connections choices: the homepage stays; only the selects and rows change. */
+  if (!m && homeSync) return homeSync(new URLSearchParams(q ? q[1] : ''));
+  homeSync = null;
   onEsc = null;
   window.onscroll = null;
   if (m) {
@@ -693,9 +741,9 @@ function route() {
   }
   else {
     state.trail = [];
-    const q = location.hash.match(/^#\/?\?(.*)$/);
     landing(new URLSearchParams(q ? q[1] : ''));
   }
 }
 window.addEventListener('hashchange', route);
+window.addEventListener('popstate', route);
 route();

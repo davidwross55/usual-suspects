@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
- * Builds src/topConnections.json for the homepage: the "Top connections" table (every era x pairing) and the real
- * counts for the featured pairs in src/featured.js. Run by hand when you want fresh numbers:
+ * Builds src/topConnections.json for the homepage: the "Top connections" table (every era x pairing) and the pairs
+ * behind Featured connections (src/featured.js). Run by hand when you want fresh numbers:
  *
  *   node scripts/build-top-connections.mjs
  *
@@ -10,22 +10,23 @@
  * Method
  * - SEEDS are names; each is resolved with /search/person (exact name, most popular match), so no ids are guessed.
  * - For each seed, /person/{id}/movie_credits lists their films. Kept: released films with at least MIN_VOTES votes,
- *   no documentaries, no "Self"/archive roles. Each kept film's /movie/{id}?append_to_response=credits is fetched once.
- * - Role classification and counting live in src/pairings.js (shared with the page): which pairings each film counts
- *   for (ALL CAST + CREW, the original rule; Actor + Director; Actor + Actor; Director + Composer). Shorts under
- *   RULES.minRuntimeCreator minutes are left out.
+ *   no documentaries, credited (not Self, archive or uncredited) cast or a key crew job. Each kept film's
+ *   /movie/{id}?append_to_response=credits is fetched once.
+ * - Counting is src/pairings.js, the one rule every surface uses: two people credited on the same film (cast at any
+ *   billing, or a key crew job; never Self, archive footage or uncredited; never a short under 40 min). The bits say
+ *   which pairings each film counts for (any two people; actors + directors; actors + actors; directors + composers).
  * - A pair is ranked only if one side is a seed, so every shared film was crawled (counts are complete for films
- *   with MIN_VOTES+ votes). Popularity floor RULES.topConnectionsMinPopularity: ALL needs both people above it, a role
- *   pairing at least one.
+ *   with MIN_VOTES+ votes). There is no popularity floor: Top connections ranks most projects together.
  * - Stored: the union of the top PER_WINDOW pairs of every era x pairing (the page shows at most 20, so its top 20 is
- *   exact), each with its films as [year, collectionId or 0, pairing bits], plus the full counts per era x pairing.
+ *   exact) plus the Featured pairs, each with its films as [year, collectionId or 0, pairing bits] and r, each
+ *   person's usual role; and the full counts per era x pairing. The page computes every number from these.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RULES } from '../src/config.js';
 import { FEATURED } from '../src/featured.js';
-import { PAIRINGS, BIT, ALL_JOBS, SELF, classifyFilm, isShort, maskOf, rankPairs, connectionWindows } from '../src/pairings.js';
+import { PAIRINGS, KEY_JOBS, ROLE_ORDER, isCountedCast, isCountedCrew, classifyFilm, isShort, gendered, rankPairs, connectionWindows, pairSummary, ALL_TIME } from '../src/pairings.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'src/topConnections.json');
@@ -153,10 +154,10 @@ async function pool(items, n, fn) {
 }
 
 /* ---------- crawl ---------- */
-const people = new Map(); // id -> { name, popularity, gender }
+const t0 = Date.now();
+const people = new Map(); // id -> { name, gender }
 const seen = (p) => {
-  const cur = people.get(p.id);
-  if (!cur || (p.popularity || 0) > cur.popularity) people.set(p.id, { name: p.name, popularity: p.popularity || 0, gender: p.gender || 0 });
+  if (!people.has(p.id)) people.set(p.id, { name: p.name, gender: p.gender || 0 });
 };
 
 const seeds = [];
@@ -176,12 +177,14 @@ const films = new Map(); // movie id -> year (collection id is read from the det
 await pool(seeds, CONCURRENCY, async (id) => {
   const mc = await api('/person/' + id + '/movie_credits');
   const keep = (c) => c.release_date && (c.vote_count || 0) >= MIN_VOTES && !(c.genre_ids || []).includes(99);
-  (mc.cast || []).filter((c) => keep(c) && !SELF.test(c.character || '')).forEach((c) => films.set(c.id, +c.release_date.slice(0, 4)));
-  (mc.crew || []).filter((c) => keep(c) && (c.job === 'Director' || ALL_JOBS[c.job])).forEach((c) => films.set(c.id, +c.release_date.slice(0, 4)));
+  (mc.cast || []).filter((c) => keep(c) && isCountedCast(c)).forEach((c) => films.set(c.id, +c.release_date.slice(0, 4)));
+  (mc.crew || []).filter((c) => keep(c) && KEY_JOBS.includes(c.job) && isCountedCrew(c)).forEach((c) => films.set(c.id, +c.release_date.slice(0, 4)));
 });
 console.log('films to fetch:', films.size);
 
-const raw = new Map(); // "lo-hi" -> { a, b, films: Map(filmId -> [year, coll, bits, short]), other: {role: n} }
+/* "lo-hi" -> [film, …], each film [year, coll, bits, roleA, roleB] (role: ROLE_ORDER index). Compact: millions. */
+const raw = new Map();
+const R = (label) => ROLE_ORDER.indexOf(label === 'Actress' ? 'Actor' : label);
 let done = 0;
 let shorts = 0;
 await pool([...films.keys()], CONCURRENCY, async (fid) => {
@@ -191,141 +194,83 @@ await pool([...films.keys()], CONCURRENCY, async (fid) => {
   } catch (e) {
     return console.warn('skip film', fid, e.message);
   }
+  if (isShort(d)) return void shorts++;
   const cr = d.credits || {};
   (cr.cast || []).forEach(seen);
   (cr.crew || []).forEach(seen);
   const year = films.get(fid);
   const coll = d.belongs_to_collection ? d.belongs_to_collection.id : 0;
-  const short = isShort(d);
-  if (short) shorts++;
-  classifyFilm(d).forEach(({ a, b, bits, other }, key) => {
-    let p = raw.get(key);
-    if (!p) raw.set(key, (p = { a, b, films: new Map(), other: {} }));
-    p.films.set(fid, [year, coll, bits, short]);
-    if (other && !short) p.other[other] = (p.other[other] || 0) + 1;
+  classifyFilm(d, (id) => seedSet.has(id)).forEach(({ bits, la, lb }, key) => {
+    let fl = raw.get(key);
+    if (!fl) raw.set(key, (fl = []));
+    fl.push([year, coll, bits, R(la), R(lb)]);
   });
-  if (++done % 500 === 0) console.log('  ', done, '/', films.size);
+  if (++done % 500 === 0) console.log('  ', done, '/', films.size, ' pairs so far', raw.size);
 });
-console.log('shorts under ' + RULES.minRuntimeCreator + ' min:', shorts);
+console.log('shorts under ' + RULES.minRuntimeCreator + ' min left out:', shorts);
 
-const pop = (id) => people.get(id)?.popularity || 0;
 const person = (id) => {
   const p = people.get(id) || {};
   return p.gender === 1 ? { id, name: p.name || String(id), g: 1 } : { id, name: p.name || String(id) };
 };
-const topOf = (tally) => Object.entries(tally).sort((x, y) => y[1] - x[1])[0]?.[0] || null;
+/* Each person's usual role across the pair's films (most frequent; ROLE_ORDER breaks ties), gendered. */
+const usual = (fl, k, g) => {
+  const t = new Map();
+  fl.forEach((f) => t.set(f[k], (t.get(f[k]) || 0) + 1));
+  const best = [...t].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0][0];
+  return gendered(ROLE_ORDER[best], g);
+};
 
-/* ---------- candidates: per pair, the films that count, masked to the pairings the pair is eligible for ---------- */
-const floor = RULES.topConnectionsMinPopularity;
-const ALL_MASK = maskOf(PAIRINGS[0]);
-const ROLE_MASK = PAIRINGS.slice(1).reduce((m, p) => m | maskOf(p), 0);
-function candidates(excludeShorts) {
-  const out = [];
-  raw.forEach((p) => {
-    if (!seedSet.has(p.a) && !seedSet.has(p.b)) return; // complete counts need one side to be a seed
-    const ok = (pop(p.a) >= floor && pop(p.b) >= floor ? ALL_MASK : 0) | (pop(p.a) >= floor || pop(p.b) >= floor ? ROLE_MASK : 0);
-    const fl = [...p.films.values()]
-      .filter((f) => !(excludeShorts && f[3]))
-      .map(([y, c, bits]) => [y, c, bits & ok])
-      .filter((f) => f[2])
-      .sort((x, y) => x[0] - y[0]);
-    if (fl.length >= 2) out.push({ a: person(p.a), b: person(p.b), other: topOf(p.other), films: fl });
-  });
-  return out;
-}
+/* ---------- candidates: pairs with 2+ counted films ---------- */
+const cands = [];
+raw.forEach((fl, key) => {
+  if (fl.length < 2) return;
+  const [a, b] = key.split('-').map(Number);
+  const A = person(a);
+  const B = person(b);
+  fl.sort((x, y) => x[0] - y[0]);
+  cands.push({ a: A, b: B, r: [usual(fl, 3, A.g), usual(fl, 4, B.g)], films: fl.map(([y, c, bits]) => [y, c, bits]) });
+});
+raw.clear();
+console.log('pairs with 2+ films:', cands.length);
 
 const thisYear = new Date().getFullYear();
 const eras = connectionWindows(thisYear);
-function rankAll(cands) {
-  const counts = {};
-  const tops = {};
-  for (const pr of PAIRINGS) {
-    counts[pr.id] = {};
-    tops[pr.id] = {};
-    for (const w of eras) {
-      const all = rankPairs(cands, w, pr.id);
-      counts[pr.id][w.id] = all.length;
-      tops[pr.id][w.id] = all.slice(0, PER_WINDOW);
-    }
-  }
-  return { counts, tops };
-}
-
-const counts0 = rankAll(candidates(true)).counts;
-/* Near misses, for picking seeds: thin era x pairings, pairs with 2+ films there that a rule keeps out. */
+const counts = {};
+const tops = {};
 for (const pr of PAIRINGS) {
+  counts[pr.id] = {};
+  tops[pr.id] = {};
   for (const w of eras) {
-    if (w.id === 'all' || counts0[pr.id][w.id] >= TARGET) continue;
-    const m = maskOf(pr);
-    const miss = [...raw.values()]
-      .map((p) => ({ p, n: [...p.films.values()].filter((f) => !f[3] && f[2] & m && f[0] >= w.from && f[0] <= w.to).length }))
-      .filter(({ p, n }) => n >= 2 && !(seedSet.has(p.a) || seedSet.has(p.b)) || (n >= 2 && pop(p.a) < floor && pop(p.b) < floor))
-      .sort((x, y) => y.n - x.n).slice(0, 12)
-      .map(({ p, n }) => person(p.a).name + ' × ' + person(p.b).name + ' (' + n + (seedSet.has(p.a) || seedSet.has(p.b) ? ', below floor' : ', no seed') + ')');
-    console.log('near misses ' + pr.id + ' / ' + w.id + ':', miss.join('; '));
+    const all = rankPairs(cands, w, pr.id);
+    counts[pr.id][w.id] = all.length;
+    tops[pr.id][w.id] = all.slice(0, PER_WINDOW);
   }
 }
 
-/* Shorts: compare the shown top 20 of every era x pairing with and without them. */
-const withShorts = rankAll(candidates(false));
-const cands = candidates(true);
-/* For tuning the floor: the strongest seed pairs that the floor keeps out of ALL CAST + CREW (all time). */
-console.log('strongest pairs below the popularity floor (' + floor + ', ALL needs both):');
-console.table([...raw.values()]
-  .filter((p) => (seedSet.has(p.a) || seedSet.has(p.b)) && (pop(p.a) < floor || pop(p.b) < floor))
-  .map((p) => ({ p, n: [...p.films.values()].filter((f) => !f[3] && f[2] & ALL_MASK).length }))
-  .sort((x, y) => y.n - x.n).slice(0, 8)
-  .map(({ p, n }) => ({ pair: person(p.a).name + ' × ' + person(p.b).name, n, pop: pop(p.a).toFixed(2) + ' / ' + pop(p.b).toFixed(2) })));
-const { counts, tops } = rankAll(cands);
-const sig = (r) => r.rank + '. ' + r.a.name + ' × ' + r.b.name + ' (' + r.projects + ')';
-let changed = 0;
-for (const pr of PAIRINGS) {
-  for (const w of eras) {
-    const before = withShorts.tops[pr.id][w.id].map(sig);
-    const after = tops[pr.id][w.id].map(sig);
-    if (before.join('|') !== after.join('|')) {
-      changed++;
-      console.log('shorts change ' + pr.id + ' / ' + w.id + ':');
-      before.forEach((b, i) => b !== after[i] && console.log('   with shorts:', b, '  ->  without:', after[i] || '(none)'));
-      after.slice(before.length).forEach((a) => console.log('   new:', a));
-    }
-  }
-}
-console.log('era x pairing top-20 lists changed by leaving out shorts:', changed);
-
-/* Stored pairs: the union of every era x pairing's top PER_WINDOW. */
-const keep = new Set();
-for (const pr of PAIRINGS) for (const w of eras) tops[pr.id][w.id].forEach((r) => keep.add(Math.min(r.a.id, r.b.id) + '-' + Math.max(r.a.id, r.b.id)));
-const stored = cands.filter((p) => keep.has(p.a.id + '-' + p.b.id));
-
-/* ---------- featured pairs (the original ALL rule, shorts left out) ---------- */
-const featured = FEATURED.map((f) => {
-  const p = raw.get(Math.min(f.a.id, f.b.id) + '-' + Math.max(f.a.id, f.b.id));
-  const fl = p ? [...p.films.values()].filter((x) => !x[3] && x[2] & ALL_MASK) : [];
-  if (!fl.length) {
-    console.warn('no shared films found for', f.a.name, '+', f.b.name);
-    return { a: f.a, b: f.b, roles: [], count: 0, first: null, last: null };
-  }
-  const aDirects = fl.filter((x) => x[2] & BIT.ALL_A).length >= fl.filter((x) => x[2] & BIT.ALL_B).length; // the lower id directs
-  const dirId = aDirects ? p.a : p.b;
-  const other = topOf(p.other) || 'Actor';
-  const ys = fl.map((x) => x[0]);
-  return { a: f.a, b: f.b, roles: [f.a.id === dirId ? 'Director' : other, f.b.id === dirId ? 'Director' : other], count: fl.length, first: Math.min(...ys), last: Math.max(...ys) };
-});
+/* Stored pairs: the union of every era x pairing's top PER_WINDOW, plus the Featured pairs. */
+const pk = (x, y) => Math.min(x, y) + '-' + Math.max(x, y);
+const keep = new Set(FEATURED.map((f) => pk(f.a.id, f.b.id)));
+for (const pr of PAIRINGS) for (const w of eras) tops[pr.id][w.id].forEach((r) => keep.add(pk(r.a.id, r.b.id)));
+const stored = cands.filter((p) => keep.has(pk(p.a.id, p.b.id)));
+for (const f of FEATURED) if (!stored.some((p) => pk(p.a.id, p.b.id) === pk(f.a.id, f.b.id))) console.warn('no shared films found for', f.a.name, '+', f.b.name);
 
 /* ---------- write: header pretty, one line per pair ---------- */
 const head = {
   generatedAt: new Date().toISOString().slice(0, 10),
-  method: { minVotes: MIN_VOTES, minPopularity: floor, seeds: seeds.length, films: films.size, minRows: MIN_ROWS, perWindow: PER_WINDOW, minRuntime: RULES.minRuntimeCreator },
-  featured,
-  /* qualifying pairs (2+ shared projects in the era) per pairing per era; the page hides eras below minRows in ALL */
+  method: { minVotes: MIN_VOTES, seeds: seeds.length, films: films.size, minRows: MIN_ROWS, perWindow: PER_WINDOW, minRuntime: RULES.minRuntimeCreator },
+  /* qualifying pairs (2+ shared projects in the era) per pairing per era; the page hides eras below minRows */
   counts,
 };
 const body = JSON.stringify(head, null, 1).replace(/\n}$/, '');
 writeFileSync(OUT, body + ',\n "pairs": [\n' + stored.map((p) => '  ' + JSON.stringify(p)).join(',\n') + '\n ]\n}\n');
 
-console.log('TMDB calls:', calls);
-console.log('featured:', featured.map((f) => f.a.name + ' + ' + f.b.name + ' = ' + f.count).join('; '));
+const sig = (r) => r.rank + '. ' + r.a.name + ' × ' + r.b.name + ' (' + r.projects + ')';
+console.log('TMDB calls:', calls, ' runtime:', Math.round((Date.now() - t0) / 1000) + 's');
+console.log('featured:', FEATURED.map((f) => {
+  const p = stored.find((x) => x.a.id === Math.min(f.a.id, f.b.id) && x.b.id === Math.max(f.a.id, f.b.id));
+  return f.a.name + ' + ' + f.b.name + ' = ' + (p ? pairSummary(p, ALL_TIME, 'all').projects : 0);
+}).join('; '));
 console.log('qualifying pairs per era x pairing:');
 console.table(Object.fromEntries(PAIRINGS.map((pr) => [pr.id, counts[pr.id]])));
 for (const pr of PAIRINGS) for (const w of eras) if (counts[pr.id][w.id] < TARGET) console.warn('under ' + TARGET + ':', pr.id, w.id, counts[pr.id][w.id]);

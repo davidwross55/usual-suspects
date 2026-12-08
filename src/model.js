@@ -1,5 +1,8 @@
 import { RULES } from './config.js';
 import { pickStudio } from './studios.js';
+import { KEY_JOBS, isCountedCast, isCountedCrew, isCountedRole, isShort, summarize, compareConnections } from './pairings.js';
+
+export { compareConnections };
 
 const DEPT_JOBS = {
   Directing: ['Director'],
@@ -18,7 +21,7 @@ const CREATOR_JOBS = ['Director', 'Screenplay', 'Writer', 'Creator', 'Showrunner
 const WRITER_JOBS = ['Screenplay', 'Writer', 'Teleplay', 'Story', 'Creator'];
 const MUSIC_JOBS = ['Original Music Composer', 'Music', 'Composer'];
 /* Crew whose credits go into the person index (byPerson). Editors are indexed for the strip but get no grid lane. */
-const KEY_JOBS = ['Director', ...WRITER_JOBS, 'Director of Photography', ...MUSIC_JOBS, 'Editor'];
+/* Key crew jobs (the counted roles) come from src/pairings.js, the one counting rule. */
 
 export function decYear(dateStr) {
   if (!dateStr) return null;
@@ -155,9 +158,12 @@ export function pickLanes(kind, credits, rootId) {
 
   const everyone = [];
   // [id, name, photo, role, gender] — TMDB gender: 1 = female, 2 = male, 0/3 = unknown/non-binary
-  castList.forEach((p) => everyone.push([p.id, p.name, p.profile_path || null, p.role, p.gender || 0]));
+  /* ppl drives every count, so it holds only credits that count (src/pairings.js): no Self, archive or uncredited
+     cast, only key crew jobs. The lanes above still show what TMDB lists. */
+  const castCounts = (p) => (p.roles ? p.roles.some(isCountedCast) : isCountedCast(p));
+  castList.filter(castCounts).forEach((p) => everyone.push([p.id, p.name, p.profile_path || null, p.role, p.gender || 0]));
   crewList
-    .filter((p) => KEY_JOBS.includes(p.job))
+    .filter(isCountedCrew)
     .forEach((p) => everyone.push([p.id, p.name, p.profile_path || null, p.job, p.gender || 0]));
 
   return {
@@ -283,7 +289,7 @@ export function projectsWith(profile, pid, vis, keep) {
     if (vis && !vis.has(a.wid)) return;
     if (keep && !keep(a)) return;
     const w = profile.workById.get(a.wid);
-    if (!w) return;
+    if (!w || w.counts === false) return; // shorts and uncredited root credits never count (src/pairings.js)
     const key = projectKey(w);
     let g = groups.get(key);
     if (!g) {
@@ -304,25 +310,11 @@ export function projectsWith(profile, pid, vis, keep) {
     .sort((a, b) => a.apps[0].work.d - b.apps[0].work.d);
 }
 
-/*
- * Ranking "projects together" (one place, used by the drawer stepper, the co-stars lane and the homepage table).
- * Primary: projects together (sequels count, a series once). Tie-break 1 (RULES.dampenSequelTies): distinct
- * franchise units, descending: a TMDB collection counts once however many of its films are shared, a standalone
- * film counts as its own unit, so 4 films across 4 projects outrank 4 films of one franchise. Then the most
- * recent shared year, then name. Displayed counts never change; this only orders.
- * Items: { projects, distinct, last, name }.
- */
-export function compareConnections(a, b) {
-  return (
-    b.projects - a.projects ||
-    (RULES.dampenSequelTies ? (b.distinct || 0) - (a.distinct || 0) : 0) ||
-    (b.last || 0) - (a.last || 0) ||
-    String(a.name || '').localeCompare(String(b.name || ''))
-  );
-}
-
 /* Distinct franchise units among project groups (see compareConnections). */
-export const distinctUnits = (groups) => new Set(groups.map((g) => (g.collection ? 'c' + g.collection.id : g.key))).size;
+export const distinctUnits = (groups) => new Set(groups.map(unitOf)).size;
+const unitOf = (g) => (g.collection ? 'c' + g.collection.id : g.key);
+/* The shared counting function (src/pairings.js summarize) over project groups: { projects, distinct, first, last }. */
+export const groupSummary = (groups) => summarize(groups.map((g) => ({ first: g.first, last: g.last, unit: unitOf(g) })));
 
 /*
  * Every repeat collaborator of the root among visible works (min projects together, default 2 = the ring),
@@ -334,7 +326,7 @@ export function rankedConnections(profile, vis, min = 2) {
     if (pid === profile.id || apps.length < min) return;
     const groups = projectsWith(profile, pid, vis);
     if (groups.length < min) return;
-    out.push({ id: pid, name: (profile.people.get(pid) || {}).name || '', projects: groups.length, distinct: distinctUnits(groups), last: Math.max(...groups.map((g) => g.last)) });
+    out.push({ id: pid, name: (profile.people.get(pid) || {}).name || '', ...groupSummary(groups) });
   });
   return out.sort(compareConnections);
 }
@@ -373,9 +365,7 @@ export function rankRole(profile, vis, role, n) {
       photo: info.photo || null,
       role,
       label: tileLabel(role, info.gender),
-      projects: groups.length,
-      first: Math.min(...groups.map((g) => g.first)),
-      last: Math.max(...groups.map((g) => g.last)),
+      ...groupSummary(groups),
     });
   });
   people.sort((a, b) => b.projects - a.projects || b.last - b.first - (a.last - a.first) || String(a.name).localeCompare(String(b.name)));
@@ -481,6 +471,8 @@ export async function buildProfile({ person, combined, fetchers, onProgress }) {
         seasons,
         lanes,
         ppl: everyone,
+        /* the one counting rule: a short, or a work where the root is only uncredited, shows but never counts */
+        counts: !(w.kind === 'movie' && isShort(details)) && w.roles.some(isCountedRole),
       });
     } catch (e) {
       /* a failed film is skipped, the rest still render */

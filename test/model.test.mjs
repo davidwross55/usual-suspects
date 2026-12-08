@@ -382,11 +382,11 @@ console.log('slot and co-star tests passed');
 
   /* windows: in-window counts, a 2-project minimum, years inside the window (all films count for ALL here) */
   const { rankPairs, connectionWindows } = await import('../src/pairings.js');
-  const F = (y, c = 0) => [y, c, 1]; // bit 1: ALL, a is the Director
+  const F = (y, c = 0) => [y, c, 1]; // bit 1: any two people
   const pairs = [
-    { a: { id: 1, name: 'A' }, b: { id: 2, name: 'B' }, other: 'Actor', films: [F(1994), F(1997), F(2005)] },
-    { a: { id: 3, name: 'C' }, b: { id: 4, name: 'D' }, other: 'Composer', films: [F(1991, 9), F(1992, 9), F(1993, 9), F(2001)] },
-    { a: { id: 5, name: 'E' }, b: { id: 6, name: 'F' }, other: 'Editor', films: [F(1999), F(2010)] },
+    { a: { id: 1, name: 'A' }, b: { id: 2, name: 'B' }, r: ['Director', 'Actor'], films: [F(1994), F(1997), F(2005)] },
+    { a: { id: 3, name: 'C' }, b: { id: 4, name: 'D' }, r: ['Director', 'Composer'], films: [F(1991, 9), F(1992, 9), F(1993, 9), F(2001)] },
+    { a: { id: 5, name: 'E' }, b: { id: 6, name: 'F' }, r: ['Director', 'Editor'], films: [F(1999), F(2010)] },
   ];
   const W = Object.fromEntries(connectionWindows(2026).map((w) => [w.id, w]));
   assert.deepEqual(Object.keys(W), ['all', '2020s', '2010s', '2000s', '1990s', '1980s', '1970s', '1960s'], 'All time, then decades; no Latest');

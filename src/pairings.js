@@ -1,187 +1,231 @@
 /*
- * Top connections: role-pair classification, counting and ranking. One module, used by both
- * scripts/build-top-connections.mjs (classifying TMDB credits) and the homepage (counting and ranking the stored
- * pairs), so the build's numbers and the page's numbers can never disagree. DOM-free and testable in Node.
+ * Counting "projects together", in one place. Used by scripts/build-top-connections.mjs (classifying TMDB credits),
+ * the homepage (Featured connections and Top connections) and the profile page (src/model.js: drawer, rings,
+ * collaborator strip), so no two surfaces can count differently. DOM-free and testable in Node. Imports only config.
  *
- * Pairings (chips, in order):
- *   all                ALL CAST + CREW: the original rule, unchanged. A film's Director plus anyone else on it as
- *                      actor (any billing), composer, editor, cinematographer or writer. Co-directors are not a pair.
- *   actor-director     one is top-billed cast (RULES.topBilledOrder, the inclusion rule), the other the Director.
- *   actor-actor        both are top-billed cast.
- *   director-composer  one is the Director, the other the Original Music Composer.
- * Pairs are unordered and always two different people. A film counts for a pairing only when, on that film, one
- * person holds the first role and the other the second. A pair can qualify for several pairings, with different
- * counts. Every film is its own project (sequels count separately; the crawl is films only, so there is no TV).
+ * ONE RULE. A project counts for two different people when both are credited on it:
+ *   - credited cast or crew in a key role: actor (any billing), director, writer, cinematographer, composer, editor
+ *     (ROLE_OF_JOB). Self, archive footage and uncredited entries never count (isCountedCast / isCountedCrew).
+ *   - shorts under RULES.minRuntimeCreator (40) minutes never count (isShort).
+ *   - every film is its own project (sequels separate); a TV series is one project however many seasons (the
+ *     profile groups seasons; the homepage crawl is films only).
+ * Pairings (homepage filter) only choose WHICH role combination a film must show; they never change the rule:
+ *   all                any two people (any key roles)
+ *   actor-director     one acted, the other directed
+ *   actor-actor        both acted
+ *   director-composer  one directed, the other composed
+ * Top billing is a display choice on the timeline only; it never affects a count.
  *
- * Storage: each film of a pair is [year, collectionId or 0, bits]. The bits say which pairings the film counts for
- * and which way round (a = the pair's lower person id):
+ * Storage (topConnections.json): each pair's films are [year, collectionId or 0, bits]; the bits say which pairings
+ * the film counts for and which way round (a = the pair's lower person id).
  */
 import { RULES } from './config.js';
-import { compareConnections } from './model.js';
+
+/* ---------- the credit rule ---------- */
+
+/* Crew jobs that are key roles, and the role they count as. */
+export const ROLE_OF_JOB = {
+  Director: 'Director',
+  Screenplay: 'Writer',
+  Writer: 'Writer',
+  Story: 'Writer',
+  Teleplay: 'Writer',
+  Creator: 'Writer',
+  'Director of Photography': 'Cinematographer',
+  'Original Music Composer': 'Composer',
+  Music: 'Composer',
+  Composer: 'Composer',
+  Editor: 'Editor',
+};
+export const KEY_JOBS = Object.keys(ROLE_OF_JOB);
+/* Self, archive footage, uncredited: never a credit that counts. */
+const NOT_COUNTED = /\b(self|himself|herself|themselves)\b|\barchiv|\buncredited\b/i;
+export const isCountedCast = (c) => !NOT_COUNTED.test(c.character || '');
+export const isCountedCrew = (c) => !!ROLE_OF_JOB[c.job] && !NOT_COUNTED.test(c.job || '');
+/* A root's role string on a profile work ('as Waiter (uncredited)', 'Director'): does it count? */
+export const isCountedRole = (role) => !NOT_COUNTED.test(role || '');
+/* Runtime known and under RULES.minRuntimeCreator minutes. A film with no runtime on TMDB is kept. */
+export const isShort = (details, minutes = RULES.minRuntimeCreator) => (details.runtime || 0) > 0 && details.runtime < minutes;
+
+/* ---------- the counting function ---------- */
+
+/*
+ * Summarize one pair's shared projects. items: [{ year, unit }] (or { first, last, unit } for a project that spans
+ * years, like a TV series), one per project, where
+ * unit is the franchise unit (a TMDB collection counts once) for the sequel-tie damping.
+ * Returns { projects, distinct, first, last }. Every surface's count is .projects from here.
+ */
+export function summarize(items) {
+  if (!items.length) return { projects: 0, distinct: 0, first: null, last: null };
+  return {
+    projects: items.length,
+    distinct: new Set(items.map((i) => i.unit)).size,
+    first: Math.min(...items.map((i) => i.first ?? i.year)),
+    last: Math.max(...items.map((i) => i.last ?? i.year)),
+  };
+}
+
+/*
+ * Ranking "projects together" (the drawer stepper, the co-stars lane, the strip and the homepage table).
+ * Primary: projects together. Tie-break 1 (RULES.dampenSequelTies): distinct franchise units, descending, so 4 films
+ * across 4 projects outrank 4 films of one franchise. Then the most recent shared year, then name. Displayed counts
+ * never change; this only orders. Items: { projects, distinct, last, name }.
+ */
+export function compareConnections(a, b) {
+  return (
+    b.projects - a.projects ||
+    (RULES.dampenSequelTies ? (b.distinct || 0) - (a.distinct || 0) : 0) ||
+    (b.last || 0) - (a.last || 0) ||
+    String(a.name || '').localeCompare(String(b.name || ''))
+  );
+}
+
+/* ---------- role pairings ---------- */
 
 export const BIT = {
-  ALL_A: 1, // all: a is the Director, b the other role
-  ALL_B: 2, // all: b is the Director
-  AD_A: 4, // actor-director: a is the actor, b the Director
-  AD_B: 8, // actor-director: b is the actor
-  AA: 16, // actor-actor: both top-billed
-  DC_A: 32, // director-composer: a is the Director, b the composer
-  DC_B: 64, // director-composer: b is the Director
+  ALL: 1, // any two people
+  AD_A: 4, // actor-director: a acted, b directed
+  AD_B: 8, // actor-director: b acted, a directed
+  AA: 16, // actor-actor
+  DC_A: 32, // director-composer: a directed, b composed
+  DC_B: 64, // director-composer: b directed, a composed
 };
 
-/* first: the bit set when a holds the pairing's first role; second: when b does. */
+/*
+ * id: URL value; phrase: the sentence filter's words; first/second: the bit set when a / b holds the first role.
+ */
 export const PAIRINGS = [
-  { id: 'all', label: 'All cast + crew', first: BIT.ALL_A, second: BIT.ALL_B },
-  { id: 'actor-director', label: 'Actor + Director', first: BIT.AD_A, second: BIT.AD_B },
-  { id: 'actor-actor', label: 'Actor + Actor', first: BIT.AA, second: BIT.AA },
-  { id: 'director-composer', label: 'Director + Composer', first: BIT.DC_A, second: BIT.DC_B },
+  { id: 'all', phrase: 'any two people', first: BIT.ALL, second: BIT.ALL },
+  { id: 'actor-director', phrase: 'actors + directors', first: BIT.AD_A, second: BIT.AD_B },
+  { id: 'actor-actor', phrase: 'actors + actors', first: BIT.AA, second: BIT.AA },
+  { id: 'director-composer', phrase: 'directors + composers', first: BIT.DC_A, second: BIT.DC_B },
 ];
 export const pairingById = (id) => PAIRINGS.find((p) => p.id === id) || PAIRINGS[0];
 export const maskOf = (pairing) => pairing.first | pairing.second;
 
-/* The original rule's other roles (crew jobs), as before. */
-export const ALL_JOBS = {
-  'Original Music Composer': 'Composer',
-  Music: 'Composer',
-  Editor: 'Editor',
-  'Director of Photography': 'Cinematographer',
-  Screenplay: 'Writer',
-  Writer: 'Writer',
-};
-export const SELF = /\b(self|himself|herself|themselves|archive)\b/i;
-const actorWord = (gender) => (gender === 1 ? 'Actress' : 'Actor');
+/* Display order for a person's role on a film: the first one they hold. */
+export const ROLE_ORDER = ['Director', 'Actor', 'Writer', 'Composer', 'Cinematographer', 'Editor'];
+export const gendered = (role, gender) => (role === 'Actor' && gender === 1 ? 'Actress' : role);
 
 /*
- * Is this film a short (runtime known and under RULES.minRuntimeCreator minutes)? Shorts are left out of the pair
- * counts. A film with no runtime on TMDB is kept.
+ * Credited key roles on one film, from a TMDB /movie/{id}?append_to_response=credits response (or its credits):
+ * Map id -> { roles: Set of ROLE_ORDER names, gender }.
  */
-export const isShort = (details, minutes = RULES.minRuntimeCreator) => (details.runtime || 0) > 0 && details.runtime < minutes;
-
-/*
- * Credited roles on one film, from a TMDB /movie/{id}?append_to_response=credits response (or just its credits).
- *   dir    Directors.
- *   actor  Top-billed cast: billing order <= RULES.topBilledOrder (the inclusion rule's top-billed test), not Self.
- *   comp   Original Music Composers.
- *   other  The original rule's non-director roles: any billed cast (Actor/Actress) first, then ALL_JOBS crew.
- */
-export function filmRoles(details, { topBilledOrder = RULES.topBilledOrder } = {}) {
+export function filmRoles(details) {
   const cr = details.credits || details;
-  const dir = new Set();
-  const actor = new Set();
-  const comp = new Set();
-  const other = new Map();
-  (cr.cast || []).forEach((c) => {
-    if (SELF.test(c.character || '')) return;
-    if ((c.order ?? Infinity) <= topBilledOrder) actor.add(c.id);
-    if (!other.has(c.id)) other.set(c.id, actorWord(c.gender));
-  });
-  (cr.crew || []).forEach((c) => {
-    if (c.job === 'Director') dir.add(c.id);
-    if (c.job === 'Original Music Composer') comp.add(c.id);
-    const role = ALL_JOBS[c.job];
-    if (role && !other.has(c.id)) other.set(c.id, role);
-  });
-  return { dir, actor, comp, other };
-}
-
-/* Bits for two different people x < y (x is "a") on a film with these roles. */
-export function pairBits(r, x, y) {
-  if (x === y) return 0;
-  let b = 0;
-  if (r.dir.has(x) && r.other.has(y) && !r.dir.has(y)) b |= BIT.ALL_A;
-  if (r.dir.has(y) && r.other.has(x) && !r.dir.has(x)) b |= BIT.ALL_B;
-  if (r.actor.has(x) && r.dir.has(y)) b |= BIT.AD_A;
-  if (r.actor.has(y) && r.dir.has(x)) b |= BIT.AD_B;
-  if (r.actor.has(x) && r.actor.has(y)) b |= BIT.AA;
-  if (r.dir.has(x) && r.comp.has(y)) b |= BIT.DC_A;
-  if (r.dir.has(y) && r.comp.has(x)) b |= BIT.DC_B;
-  return b;
-}
-
-/*
- * Every pair on one film that counts for at least one pairing: Map "lo-hi" -> { a, b, bits, other }, where other is
- * the original rule's role of the non-director (for the ALL label), if any.
- */
-export function classifyFilm(details, opts) {
-  const r = filmRoles(details, opts);
   const out = new Map();
-  const add = (p, q) => {
-    if (p === q) return;
-    const a = Math.min(p, q);
-    const b = Math.max(p, q);
-    const key = a + '-' + b;
-    if (out.has(key)) return;
-    const bits = pairBits(r, a, b);
-    if (!bits) return;
-    const other = bits & BIT.ALL_A ? r.other.get(b) : bits & BIT.ALL_B ? r.other.get(a) : null;
-    out.set(key, { a, b, bits, other });
+  const add = (p, role) => {
+    let r = out.get(p.id);
+    if (!r) out.set(p.id, (r = { roles: new Set(), gender: p.gender || 0 }));
+    r.roles.add(role);
   };
-  r.dir.forEach((d) => {
-    r.other.forEach((_, o) => add(d, o));
-    r.actor.forEach((o) => add(d, o));
-    r.comp.forEach((o) => add(d, o));
-  });
-  const actors = [...r.actor];
-  actors.forEach((p, i) => actors.slice(i + 1).forEach((q) => add(p, q)));
+  (cr.cast || []).forEach((c) => isCountedCast(c) && add(c, 'Actor'));
+  (cr.crew || []).forEach((c) => isCountedCrew(c) && add(c, ROLE_OF_JOB[c.job]));
   return out;
 }
 
+/* Bits for two different people with these role sets (ra is a, the lower id). */
+export function pairBits(ra, rb) {
+  if (!ra || !rb || !ra.size || !rb.size) return 0;
+  let b = BIT.ALL;
+  if (ra.has('Actor') && rb.has('Director')) b |= BIT.AD_A;
+  if (rb.has('Actor') && ra.has('Director')) b |= BIT.AD_B;
+  if (ra.has('Actor') && rb.has('Actor')) b |= BIT.AA;
+  if (ra.has('Director') && rb.has('Composer')) b |= BIT.DC_A;
+  if (rb.has('Director') && ra.has('Composer')) b |= BIT.DC_B;
+  return b;
+}
+const primary = (roles) => ROLE_ORDER.find((r) => roles.has(r));
+
 /*
- * Top connections windows: All time, then decades (newest first, down to the 1960s). Captions follow the header.
+ * Every counted pair on one film: Map "lo-hi" -> { a, b, bits, la, lb } (la/lb: each person's display role there).
+ * anchor(id): optional; only pairs with at least one anchored person (the build script's seeds) are returned.
+ * Shorts return nothing.
  */
+export function classifyFilm(details, anchor = null) {
+  const out = new Map();
+  if (isShort(details)) return out;
+  const roles = filmRoles(details);
+  const ids = [...roles.keys()];
+  const pivots = anchor ? ids.filter(anchor) : ids;
+  pivots.forEach((p) => {
+    ids.forEach((q) => {
+      if (p === q) return;
+      const a = Math.min(p, q);
+      const b = Math.max(p, q);
+      const key = a + '-' + b;
+      if (out.has(key)) return;
+      const ra = roles.get(a);
+      const rb = roles.get(b);
+      const bits = pairBits(ra.roles, rb.roles);
+      if (bits) out.set(key, { a, b, bits, la: gendered(primary(ra.roles), ra.gender), lb: gendered(primary(rb.roles), rb.gender) });
+    });
+  });
+  return out;
+}
+
+/* ---------- eras, ranking, URL and sentence ---------- */
+
+/* All time, then decades (newest first, down to the 1960s). */
 export function connectionWindows(currentYear) {
-  const wins = [{ id: 'all', label: 'All time', from: -Infinity, to: Infinity, caption: 'Most projects together' }];
+  const wins = [{ id: 'all', label: 'All time', phrase: 'of all time', from: -Infinity, to: Infinity }];
   for (let d = Math.floor(currentYear / 10) * 10; d >= 1960; d -= 10) {
-    wins.push({ id: d + 's', label: d + 's', from: d, to: d + 9, caption: 'Most projects together in the ' + d + 's' });
+    wins.push({ id: d + 's', label: d + 's', phrase: 'in the ' + d + 's', from: d, to: d + 9 });
   }
   return wins;
 }
+export const ALL_TIME = connectionWindows(2000)[0];
 
-/* Row labels: the pairing's roles in display order, gendered for cast. other: the ALL rule's non-director role. */
-function roleLabels(pairing, first, second, other) {
-  switch (pairing.id) {
-    case 'actor-director':
-      return [actorWord(first.g), 'Director'];
-    case 'actor-actor':
-      return [actorWord(first.g), actorWord(second.g)];
-    case 'director-composer':
-      return ['Director', 'Composer'];
-    default:
-      return ['Director', other || 'Actor'];
-  }
-}
+/* The filter sentence: "Most projects together between actors + directors in the 1990s" (no period). */
+export const sentence = (pairing, win) => 'Most projects together between ' + pairing.phrase + ' ' + win.phrase;
 
 /*
- * Rank stored pairs in a window for a pairing. pairs: [{ a, b, other, films: [[year, coll, bits], …] }], where a and
- * b are { id, name, g? }. Counts only films in the window that count for the pairing; a pair needs at least `min`.
- * Ties: compareConnections (distinct franchise units, then the most recent year, then name). Rows list the person
- * with the pairing's first role first (the Director in ALL and Director + Composer, the actor in Actor + Director).
+ * One stored pair inside a window, for a pairing: its summary plus display order and role labels, or null when no
+ * film counts. pair: { a, b, r: [roleA, roleB], films: [[year, coll, bits], …] }, a/b: { id, name, g? }.
  */
-export function rankPairs(pairs, win, pairingId = 'all', { min = 2, limit = Infinity } = {}) {
+export function pairSummary(pair, win, pairingId = 'all') {
   const pairing = pairingById(pairingId);
   const mask = maskOf(pairing);
+  const inside = pair.films.filter(([y, , bits]) => bits & mask && y >= win.from && y <= win.to);
+  if (!inside.length) return null;
+  const s = summarize(inside.map(([y, c], i) => ({ year: y, unit: c ? 'c' + c : 'f' + i })));
+  const [ra, rb] = pair.r || ['', ''];
+  let swap;
+  let roles;
+  if (pairing.id === 'all') {
+    /* the person whose role comes first in ROLE_ORDER leads (Director before Actor …) */
+    const rank = (r) => ROLE_ORDER.indexOf(r === 'Actress' ? 'Actor' : r);
+    swap = rank(rb) < rank(ra);
+    roles = swap ? [rb, ra] : [ra, rb];
+  } else {
+    swap = inside.filter(([, , bits]) => bits & pairing.second).length > inside.filter(([, , bits]) => bits & pairing.first).length;
+    const [x, y] = swap ? [pair.b, pair.a] : [pair.a, pair.b];
+    roles = pairing.id === 'actor-director' ? [gendered('Actor', x.g), 'Director'] : pairing.id === 'actor-actor' ? [gendered('Actor', x.g), gendered('Actor', y.g)] : ['Director', 'Composer'];
+  }
+  const [first, second] = swap ? [pair.b, pair.a] : [pair.a, pair.b];
+  return { ...s, a: first, b: second, roles, name: first.name + ' ' + second.name };
+}
+
+/* Rank stored pairs in a window for a pairing (at least `min` projects), ties by compareConnections. */
+export function rankPairs(pairs, win, pairingId = 'all', { min = 2, limit = Infinity } = {}) {
   return pairs
-    .map((p) => {
-      const inside = p.films.filter(([y, , bits]) => bits & mask && y >= win.from && y <= win.to);
-      if (inside.length < min) return null;
-      const aFirst = inside.filter(([, , bits]) => bits & pairing.first).length;
-      const bFirst = inside.filter(([, , bits]) => bits & pairing.second).length;
-      const [first, second] = bFirst > aFirst ? [p.b, p.a] : [p.a, p.b];
-      const ys = inside.map(([y]) => y);
-      const units = new Set(inside.map(([, c], i) => (c ? 'c' + c : 'f' + i)));
-      return {
-        a: first,
-        b: second,
-        roles: roleLabels(pairing, first, second, p.other),
-        projects: inside.length,
-        distinct: units.size,
-        first: Math.min(...ys),
-        last: Math.max(...ys),
-        name: first.name + ' ' + second.name,
-      };
-    })
-    .filter(Boolean)
+    .map((p) => pairSummary(p, win, pairingId))
+    .filter((s) => s && s.projects >= min)
     .sort(compareConnections)
     .slice(0, limit)
     .map((p, i) => ({ ...p, rank: i + 1 }));
+}
+
+/* URL state: #/?decade=1990s&pairing=actor-actor, defaults omitted; anything invalid falls back to the default. */
+export function parseTopParams(params, eraIds) {
+  const d = params.get('decade');
+  const p = params.get('pairing');
+  return { decade: eraIds.includes(d) ? d : 'all', pairing: PAIRINGS.some((x) => x.id === p) ? p : 'all' };
+}
+export function serializeTopParams({ decade, pairing }) {
+  const q = new URLSearchParams();
+  if (decade && decade !== 'all') q.set('decade', decade);
+  if (pairing && pairing !== 'all') q.set('pairing', pairing);
+  const s = q.toString();
+  return '#/' + (s ? '?' + s : '');
 }

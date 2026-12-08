@@ -121,13 +121,27 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .topc-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; padding: 20px 32px; border-bottom: 1px solid var(--line); }
 .topc-head h2 { margin: 0; font-size: 40px; font-weight: 600; letter-spacing: -.04em; }
 .topc-note { font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.decades { flex-wrap: wrap; row-gap: 8px; }
 /* Filter rows (ERA, PAIRING): a small mono eyebrow, then the control. Each row is ruled, frame to frame. */
-.topc-filter { display: flex; align-items: center; gap: 16px; padding: 14px 32px; border-bottom: 1px solid var(--line); }
-.topc-eb { flex: none; width: 72px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.kc.pairing { --type: var(--film); }
+.topc-filter { padding: 20px 32px; border-bottom: 1px solid var(--line); }
+/* The filter sentence: "Most projects together between [pairing ▾] [era ▾]". Static words muted, the two native
+   selects are tokens (primary text, 2px purple underline, a muted ▾). Wraps like text; tokens never split. */
+.topc-sentence { margin: 0; font-size: clamp(18px, 1.2vw + 11px, 28px); font-weight: 500; letter-spacing: -.02em; line-height: 1.6; color: var(--muted); }
+.tok { position: relative; display: inline-block; white-space: nowrap; }
+.tok select {
+  appearance: none; -webkit-appearance: none; field-sizing: content;
+  margin: 0; padding: 7px .65em 5px 0; min-height: 44px; box-sizing: border-box; /* 44px tap target from padding, not font size */
+  font: inherit; letter-spacing: inherit; color: var(--text); background: none;
+  border: 0; border-bottom: 2px solid var(--film); border-radius: 0; cursor: pointer;
+}
+.tok select:hover { border-bottom-color: #b9b4f4; }
+.tok select:focus { outline: none; }
+.tok select:focus-visible { outline: 2px solid var(--film); outline-offset: 3px; }
+.tok option { color: var(--text); background: var(--bg); font-size: 16px; }
+.tok-caret { position: absolute; right: 0; top: 50%; transform: translateY(-50%); font-size: .55em; color: var(--muted); pointer-events: none; }
+.tok-measure { position: absolute; visibility: hidden; white-space: pre; font: inherit; letter-spacing: inherit; }
 /* Show more: the chip's square bordered style, no square marker */
-.topc-more { padding: 16px 32px; border-bottom: 1px solid var(--line); }
+/* Show more sits in a row of the table's rhythm (72px + rule), centred, so the space above and below is equal. */
+.topc-more { display: flex; align-items: center; min-height: 72px; box-sizing: border-box; padding: 0 32px; border-bottom: 1px solid var(--line); }
 .topc-more[hidden] { display: none; }
 .kc.topc-more-b { --type: var(--film); color: var(--text); }
 .topc-table { overflow-x: auto; }
@@ -135,6 +149,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .topc-rows { min-height: calc(10 * 73px); } /* 10 rows' worth, so switching filters never jumps */
 .topc-rows.swap { animation: dr-swap 150ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .topc-rows.swap { animation: none; } }
+.topc-retry { padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; background: none; border: 0; cursor: pointer; }
 .topc-empty { padding: 28px 32px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
 .topc-row { display: grid; grid-template-columns: 80px minmax(260px, 1fr) 190px 130px 150px; align-items: center; min-height: 72px; padding: 0 32px; border-bottom: 1px solid var(--line); }
 .topc-cols { min-height: 0; padding: 12px 32px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
@@ -148,6 +163,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .topc-row { grid-template-columns: 56px minmax(0, 1fr) 120px 80px 100px; }
   .tc-pair { font-size: 20px; }
   .tc-roles { padding-right: 12px; }
+}
+/* Loading: static blocks in the real row grid, so nothing shifts when the data arrives. */
+.skel-bar { display: block; height: 12px; width: 60%; background: #17171c; }
+.tc-pair .skel-bar { height: 20px; width: 70%; }
+.tc-n .skel-bar { height: 24px; width: 40px; }
+.feat-n.skel { color: #1d1d23; }
+/* Phones: rank | pair | projects; roles and years drop so the table never scrolls sideways. */
+@media (max-width: 640px) {
+  .topc-head, .topc-filter, .topc-more, .topc-src, .topc-empty { padding-left: 20px; padding-right: 20px; }
+  .topc-row { grid-template-columns: 36px minmax(0, 1fr) 52px; padding: 0 20px; }
+  .topc-row > :nth-child(3), .topc-row > :nth-child(5) { display: none; }
+  .tc-pair { font-size: 18px; }
+  .tc-n { font-size: 22px; text-align: right; }
+  .topc-cols > :nth-child(4) { text-align: right; }
 }
 .topc-src { padding: 16px 32px; font: 10px/1.6 var(--mono); letter-spacing: .06em; color: var(--dim); }
 .quick { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 24px; padding: 0 32px; font: 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
