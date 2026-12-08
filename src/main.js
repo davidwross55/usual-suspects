@@ -4,8 +4,9 @@ import { APP_NAME, DEMO, RULES } from './config.js';
 import { search, getProfile } from './data.js';
 import { img } from './tmdb.js';
 import { draw, hero, stripFrame, fitName } from './grid.js';
+import { attachMenu, closeAllMenus } from './menu.js';
 import { TRY, TAGLINE, FEATURED } from './featured.js';
-import { PAIRINGS, rankPairs, pairSummary, connectionWindows, parseTopParams, serializeTopParams, connectorFor, ALL_TIME } from './pairings.js';
+import { PAIRINGS, rankPairs, pairSummary, connectionWindows, parseTopParams, applyChoice, connectorFor, ALL_TIME } from './pairings.js';
 
 const app = document.getElementById('app');
 const HINT = 'Click a collaborator tile or a ringed face to see shared projects · click any other face to open their page';
@@ -341,9 +342,11 @@ function landing(params = new URLSearchParams()) {
       s.append(o);
     });
     s.onchange = () => onPick(s.value);
-    wrap.append(s, el('span', 'tok-caret', '▾'));
-    wrap.firstChild.setAttribute('aria-describedby', 'topc-lead');
-    return { wrap, s };
+    s.setAttribute('aria-describedby', 'topc-lead');
+    /* Desktop (fine pointer): a trigger + menu that reads and writes this select (src/menu.js). Touch: the select. */
+    const m = attachMenu(s, 'topc-lead');
+    wrap.append(s, el('span', 'tok-caret tok-caret-native', '▾'), m.button);
+    return { wrap, s, sync: m.sync };
   };
   const pairTok = token('Pairing', PAIRINGS.map((x) => [x.id, x.phrase]), (v) => pick({ ...sel, pairing: v }));
   const eraTok = token('Era', eras.map((w) => [w.id, w.phrase]), (v) => pick({ ...sel, decade: v }));
@@ -419,6 +422,8 @@ function landing(params = new URLSearchParams()) {
     pairTok.s.value = sel.pairing;
     eraTok.s.value = sel.decade;
     connector.textContent = connectorFor(sel.decade);
+    pairTok.sync();
+    eraTok.sync();
     sizeTok(pairTok);
     sizeTok(eraTok);
     if (!data) return;
@@ -456,13 +461,10 @@ function landing(params = new URLSearchParams()) {
   }
   /* A choice from the selects: new history entry, rows back to 10. An era that empties the pairing falls back. */
   function pick(next) {
-    if (data) {
-      const win = wins.find((w) => w.id === next.decade) || wins[0];
-      if (!rankedFor(win, next.pairing, 1).length) next = { ...next, pairing: 'all' };
-    }
-    sel = next;
+    const hasPairs = (s) => !data || rankedFor(wins.find((w) => w.id === s.decade) || wins[0], s.pairing, 1).length > 0;
+    let hash;
+    ({ sel, hash } = applyChoice(next, hasPairs));
     shown = 10;
-    const hash = serializeTopParams(sel);
     if (location.hash !== hash && !(hash === '#/' && !location.hash)) history.pushState(null, '', hash);
     lastHash = location.hash;
     render(true);
@@ -733,6 +735,7 @@ async function profilePage(id) {
 function route() {
   if (location.hash === lastHash) return; // a hashchange and a popstate for the same step
   lastHash = location.hash;
+  closeAllMenus();
   const m = location.hash.match(/^#\/p\/([^?]+)(?:\?(.*))?$/);
   const q = location.hash.match(/^#?\/?\?(.*)$/);
   /* Back/forward between Top connections choices: the homepage stays; only the selects and rows change. */

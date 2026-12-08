@@ -224,6 +224,12 @@ export function parseTopParams(params, eraIds) {
   const p = params.get('pairing');
   return { decade: eraIds.includes(d) ? d : 'all', pairing: PAIRINGS.some((x) => x.id === p) ? p : 'all' };
 }
+/* A choice from the sentence: the new selection (a pairing with no pairs in the era falls back to all cast & crew)
+   and the hash to push. hasPairs(sel): does this combination have any pairs? */
+export function applyChoice(next, hasPairs = () => true) {
+  const sel = hasPairs(next) ? next : { ...next, pairing: 'all' };
+  return { sel, hash: serializeTopParams(sel) };
+}
 export function serializeTopParams({ decade, pairing }) {
   const q = new URLSearchParams();
   if (decade && decade !== 'all') q.set('decade', decade);
