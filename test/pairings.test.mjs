@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   BIT, filmRoles, pairBits, classifyFilm, isShort, isCountedCast, isCountedCrew, summarize, rankPairs, pairSummary,
-  connectionWindows, PAIRINGS, pairingById, sentence, connectorFor, parseTopParams, serializeTopParams,
+  connectionWindows, PAIRINGS, pairingById, sentence, connectorFor, pairFilm, countsFor, parseTopParams, serializeTopParams,
 } from '../src/pairings.js';
 import { indexProfile, projectsWith, rankedConnections } from '../src/model.js';
 
@@ -49,6 +49,20 @@ const film = {
 {
   const r = filmRoles({ credits: { cast: [cast(10, 0), cast(11, 1)], crew: [crew(10, 'Director')] } });
   assert.equal(pairBits(r.get(10).roles, r.get(11).roles), BIT.ALL | BIT.AD_B | BIT.AA);
+}
+
+/* ---- the pair drawer's per-film check: same classification, roles as credited ---- */
+{
+  const f = pairFilm(film, 1, 2);
+  assert.equal(f.bits, BIT.ALL | BIT.AD_B, 'same bits as classifyFilm (oriented to the lower id)');
+  assert.deepEqual(f.roles, { 1: ['Director'], 2: ['as X'] });
+  assert.deepEqual(f.kinds, { 1: ['Director'], 2: ['Actor'] });
+  assert.equal(pairFilm(film, 1, 10), null, 'an uncredited cameo is not a shared project');
+  assert.equal(pairFilm(film, 1, 8), null, 'nor is a Self appearance');
+  assert.equal(pairFilm({ ...film, runtime: 12 }, 1, 2), null, 'nor a short');
+  assert.equal(countsFor(f.bits, 'actor-director'), true);
+  assert.equal(countsFor(f.bits, 'director-composer'), false);
+  assert.equal(countsFor(f.bits, 'all'), true);
 }
 
 /* ---- shorts ---- */

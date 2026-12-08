@@ -95,10 +95,10 @@ export const BIT = {
  * id: URL value; phrase: the sentence filter's words; first/second: the bit set when a / b holds the first role.
  */
 export const PAIRINGS = [
-  { id: 'all', phrase: 'all cast & crew', first: BIT.ALL, second: BIT.ALL },
-  { id: 'actor-director', phrase: 'actors + directors', first: BIT.AD_A, second: BIT.AD_B },
-  { id: 'actor-actor', phrase: 'actors + actors', first: BIT.AA, second: BIT.AA },
-  { id: 'director-composer', phrase: 'directors + composers', first: BIT.DC_A, second: BIT.DC_B },
+  { id: 'all', phrase: 'all cast & crew', scope: 'All cast & crew', first: BIT.ALL, second: BIT.ALL },
+  { id: 'actor-director', phrase: 'actors + directors', scope: 'Actor + Director', first: BIT.AD_A, second: BIT.AD_B },
+  { id: 'actor-actor', phrase: 'actors + actors', scope: 'Actor + Actor', first: BIT.AA, second: BIT.AA },
+  { id: 'director-composer', phrase: 'directors + composers', scope: 'Director + Composer', first: BIT.DC_A, second: BIT.DC_B },
 ];
 export const pairingById = (id) => PAIRINGS.find((p) => p.id === id) || PAIRINGS[0];
 export const maskOf = (pairing) => pairing.first | pairing.second;
@@ -163,6 +163,36 @@ export function classifyFilm(details, anchor = null) {
   });
   return out;
 }
+
+/*
+ * One film for one pair (the pair drawer), with the same classification as the build script: null when the film
+ * doesn't count for them (a short, Self/archive/uncredited, no key role), else
+ * { bits (oriented to the lower id, like the stored films), roles: { [id]: ['as Mills', 'Director'] } (counted
+ * credits as TMDB lists them), kinds: { [id]: ['Director', 'Actor'] } (ROLE_ORDER names) }.
+ */
+export function pairFilm(details, a, b) {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  const pr = classifyFilm(details, (id) => id === a || id === b).get(lo + '-' + hi);
+  if (!pr) return null;
+  const cr = details.credits || details;
+  const roles = { [a]: [], [b]: [] };
+  const kinds = { [a]: new Set(), [b]: new Set() };
+  (cr.cast || []).forEach((c) => {
+    if (!(c.id in roles) || !isCountedCast(c)) return;
+    roles[c.id].push(c.character ? 'as ' + c.character : 'Actor');
+    kinds[c.id].add('Actor');
+  });
+  (cr.crew || []).forEach((c) => {
+    if (!(c.id in roles) || !isCountedCrew(c)) return;
+    if (!roles[c.id].includes(c.job)) roles[c.id].push(c.job);
+    kinds[c.id].add(ROLE_OF_JOB[c.job]);
+  });
+  const order = (s) => ROLE_ORDER.filter((r) => s.has(r));
+  return { bits: pr.bits, roles, kinds: { [a]: order(kinds[a]), [b]: order(kinds[b]) } };
+}
+/* Does a film (bits oriented to the lower id) count for this pairing? */
+export const countsFor = (bits, pairingId) => (bits & maskOf(pairingById(pairingId))) !== 0;
 
 /* ---------- eras, ranking, URL and sentence ---------- */
 

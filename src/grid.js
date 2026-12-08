@@ -612,22 +612,24 @@ function poster(w, wd, ht) {
 }
 
 /*
- * Shared projects drawer: header (41px, lines up with the PROJECT row line), person block, one row per shared
- * project (year ascending), and a footer link to the person's profile. All data comes from the loaded profile.
+ * Shared projects drawer. One component, two modes:
+ *   person (profile pages): the pinned collaborator and the projects they share with the profile's root.
+ *   pair (homepage): two people as equals and the projects behind the count that was clicked.
+ * Both use drawerFrame (header: label, ‹ n / N ›, ×; arrow keys step; content crossfades when the key changes while
+ * open) and drawerRow (poster with the type bar, "Film · 2017", the film's own title, the collection only as a
+ * secondary tag, one line per person).
  */
-function renderDrawer(dr, profile, pin, groups, { onClose, href, step, rank, total }) {
-  const info = profile.people.get(pin.pid) || {};
-  const name = info.name || '';
-  /* Switching person while open crossfades the content; the frame stays still. */
-  const swap = dr.dataset.pid && dr.dataset.pid !== String(pin.pid) && dr.classList.contains('open');
-  dr.dataset.pid = String(pin.pid);
+function drawerFrame(dr, key, { onClose, step, rank, total, noun }) {
+  /* Switching while open crossfades the content; the frame stays still. */
+  const swap = dr.dataset.pid && dr.dataset.pid !== key && dr.classList.contains('open');
+  dr.dataset.pid = key;
   dr.replaceChildren();
   const head = el('div', 'dr-head');
-  const x = el('button', 'dr-x', '×');
+  const x = el('button', 'dr-x dr-cell', '×');
   x.type = 'button';
   x.setAttribute('aria-label', 'Close shared projects');
   x.onclick = onClose;
-  /* ‹ rank / total › : steps through the ranked connections. Arrow keys step while focus is in the drawer. */
+  /* ‹ rank / total ›. Arrow keys step while focus is in the drawer. */
   const tools = el('div', 'dr-tools');
   const stepBtn = (cls, txt, label, d) => {
     const b = el('button', 'dr-cell ' + cls, txt);
@@ -638,18 +640,43 @@ function renderDrawer(dr, profile, pin, groups, { onClose, href, step, rank, tot
     return b;
   };
   const counter = el('div', 'dr-count', (rank ? rank : '–') + ' / ' + total);
-  counter.setAttribute('aria-label', rank ? 'Connection ' + rank + ' of ' + total : total + ' connections');
-  tools.append(stepBtn('dr-prev', '‹', 'Previous connection', -1), counter, stepBtn('dr-next', '›', 'Next connection', 1));
+  counter.setAttribute('aria-label', rank ? noun + ' ' + rank + ' of ' + total : total + ' ' + noun.toLowerCase() + 's');
+  tools.append(stepBtn('dr-prev', '‹', 'Previous ' + noun.toLowerCase(), -1), counter, stepBtn('dr-next', '›', 'Next ' + noun.toLowerCase(), 1), x);
   dr.onkeydown = (e) => {
     if (!step || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
     e.preventDefault();
     step(e.key === 'ArrowRight' ? 1 : -1);
   };
-  x.classList.add('dr-cell');
-  tools.append(x);
   head.append(el('h2', 'lab', 'Shared projects'), tools);
-
   const body = el('div', 'dr-body');
+  return { head, body, swap };
+}
+
+/* One project row. w: { kind: 'film'|'tv', poster, title }; cap: "Film · 2017"; coll: tag text or null. */
+function drawerRow(w, cap, title, coll, lines) {
+  const r = el('div', 'dr-row ' + typeOf(w));
+  const tx = el('div', 'dr-rt');
+  tx.append(el('div', 'dr-cap', cap), el('div', 'dr-title', title));
+  if (coll) tx.append(el('div', 'dr-coll', coll));
+  lines.forEach((l) => l && tx.append(el('div', 'dr-line', l)));
+  r.append(poster(w, 64, 96), tx);
+  return r;
+}
+/* A loading row: same height as a real row, static blocks. */
+function drawerSkeleton() {
+  const r = el('div', 'dr-row dr-skel');
+  r.setAttribute('aria-hidden', 'true');
+  const tx = el('div', 'dr-rt');
+  ['dr-sk-cap', 'dr-sk-title', 'dr-sk-line', 'dr-sk-line'].forEach((c) => tx.append(el('i', 'skel-bar ' + c)));
+  r.append(el('div', 'po dr-sk-po'), tx);
+  return r;
+}
+
+function renderDrawer(dr, profile, pin, groups, { onClose, href, step, rank, total }) {
+  const info = profile.people.get(pin.pid) || {};
+  const name = info.name || '';
+  const { head, body, swap } = drawerFrame(dr, String(pin.pid), { onClose, step, rank, total, noun: 'Connection' });
+
   const who = el('div', 'dr-who');
   const av = ring(avatar(name, info.photo, 64), groups.length);
   const t = el('div', 'dr-wt');
@@ -677,19 +704,13 @@ function renderDrawer(dr, profile, pin, groups, { onClose, href, step, rank, tot
   groups.forEach((g) => {
     const a0 = g.apps[0];
     const w = a0.work;
-    const r = el('div', 'dr-row ' + typeOf(w));
-    const tx = el('div', 'dr-rt');
     const kind = w.kind === 'tv' ? 'TV' : 'Film';
     const many = g.isCollection && g.apps.length > 1 ? ' · ' + g.apps.length + ' films' : '';
     const nums = (w.seasons || []).map((x) => x.n).filter(Boolean);
     const seasons = nums.length > 1 ? ' · Seasons ' + Math.min(...nums) + '–' + Math.max(...nums) : nums.length ? ' · Season ' + nums[0] : '';
-    tx.append(el('div', 'dr-cap', kind + ' · ' + span(g.first, g.last) + many + seasons), el('div', 'dr-title', g.name));
-    if (!g.isCollection && g.collection && perCollection.get(g.collection.id) > 1) tx.append(el('div', 'dr-coll', 'Part of ' + collectionLabel(g.collection.name) + ' collection'));
-    if (w.role) tx.append(el('div', 'dr-line', rootFirst + ': ' + w.role));
+    const coll = !g.isCollection && g.collection && perCollection.get(g.collection.id) > 1 ? 'Part of ' + collectionLabel(g.collection.name) + ' collection' : null;
     const theirs = (a0.roles && a0.roles.length ? a0.roles : [a0.role]).filter(Boolean).join(' · ');
-    if (theirs) tx.append(el('div', 'dr-line', theirFirst + ': ' + theirs));
-    r.append(poster(w, 64, 96), tx);
-    body.append(r);
+    body.append(drawerRow(w, kind + ' · ' + span(g.first, g.last) + many + seasons, g.name, coll, [w.role && rootFirst + ': ' + w.role, theirs && theirFirst + ': ' + theirs]));
   });
 
   const foot = el('a', 'dr-foot mc-row');
@@ -698,4 +719,64 @@ function renderDrawer(dr, profile, pin, groups, { onClose, href, step, rank, tot
   dr.setAttribute('aria-labelledby', 'dr-name');
   if (swap) [body, foot].forEach((n) => n.classList.add('swap'));
   dr.append(head, body, foot);
+}
+
+/*
+ * Pair mode (homepage). pair: { a, b: { id, name, photo?, roles: [labels] }, count, scope: 'all time · All cast & crew'
+ * or 'all projects' }. films: null while loading (skeleton rows), { error } on failure, or the list from
+ * sharedProjects already filtered to the clicked number's era and pairing. Both names link to their profiles.
+ */
+export function renderPairDrawer(dr, pair, films, { onClose, step, rank, total, href, onRetry }) {
+  const { head, body, swap } = drawerFrame(dr, pair.a.id + '-' + pair.b.id, { onClose, step, rank, total, noun: 'Pair' });
+  const list = Array.isArray(films) ? films : null;
+  const n = list ? list.length : pair.count;
+  const who = el('div', 'dr-who dr-pair');
+  const person = (p) => {
+    const c = el('div', 'dr-pp');
+    const av = avatar(p.name, p.photo, 64);
+    av.classList.add('rep'); // the repeat-collaborator ring; the count is in the scope line, so no badge
+    const nm = el('h3', 'dr-pname');
+    const link = el('a', 'mc-link', p.name);
+    link.href = href(p.id);
+    nm.append(link);
+    c.append(av, nm, el('div', 'lab dr-role', (p.roles || []).join(' · ')));
+    return c;
+  };
+  who.append(person(pair.a), el('div', 'dr-px', '×'), person(pair.b));
+  const scope = el('div', 'dr-sum dr-scope', n + (n === 1 ? ' project' : ' projects') + ' together · ' + pair.scope);
+  scope.id = 'dr-scope';
+  const top = el('div', 'dr-pairbox');
+  top.append(who, scope);
+  if (rank) top.append(el('div', 'dr-rank', 'Pair ' + rank + ' of ' + total + ' · in the order shown'));
+  body.append(top);
+
+  if (!list && films && films.error) {
+    const line = el('div', 'dr-err');
+    const retry = el('button', 'mc-link dr-retry', 'Retry');
+    retry.type = 'button';
+    retry.onclick = onRetry;
+    line.append('The shared projects could not be loaded. ', retry);
+    body.append(line);
+  } else if (!list) {
+    for (let i = 0; i < Math.min(pair.count, 6); i++) body.append(drawerSkeleton());
+  } else {
+    const fa = firstName(pair.a.name);
+    const fb = firstName(pair.b.name);
+    const perCollection = new Map();
+    list.forEach((f) => f.collection && perCollection.set(f.collection.id, (perCollection.get(f.collection.id) || 0) + 1));
+    list.forEach((f) => {
+      const coll = f.collection && perCollection.get(f.collection.id) > 1 ? 'Part of ' + collectionLabel(f.collection.name) + ' collection' : null;
+      const ra = (f.roles[pair.a.id] || []).join(' · ');
+      const rb = (f.roles[pair.b.id] || []).join(' · ');
+      body.append(drawerRow({ kind: 'film', poster: f.poster, title: f.title }, 'Film · ' + f.year, f.title, coll, [ra && fa + ': ' + ra, rb && fb + ': ' + rb]));
+    });
+    if (!list.length) body.append(el('div', 'dr-err', 'No shared projects found on TMDB right now.'));
+  }
+  const names = el('span', 'sr-only');
+  names.id = 'dr-pairname';
+  names.textContent = pair.a.name + ' and ' + pair.b.name;
+  body.append(names);
+  dr.setAttribute('aria-labelledby', 'dr-pairname');
+  if (swap) body.classList.add('swap');
+  dr.append(head, body);
 }

@@ -1,12 +1,12 @@
 import './styles.css';
 import './styles/links.css';
 import { APP_NAME, DEMO, RULES } from './config.js';
-import { search, getProfile } from './data.js';
+import { search, getProfile, sharedProjects } from './data.js';
 import { img } from './tmdb.js';
-import { draw, hero, stripFrame, fitName } from './grid.js';
+import { draw, hero, stripFrame, fitName, renderPairDrawer } from './grid.js';
 import { attachMenu, closeAllMenus } from './menu.js';
 import { TRY, TAGLINE, FEATURED } from './featured.js';
-import { PAIRINGS, rankPairs, pairSummary, connectionWindows, parseTopParams, applyChoice, connectorFor, ALL_TIME } from './pairings.js';
+import { PAIRINGS, rankPairs, pairSummary, connectionWindows, parseTopParams, applyChoice, connectorFor, countsFor, ALL_TIME } from './pairings.js';
 
 const app = document.getElementById('app');
 const HINT = 'Click a collaborator tile or a ringed face to see shared projects · click any other face to open their page';
@@ -204,6 +204,14 @@ function nameLink(p) {
   a.href = '#/p/' + p.id;
   return a;
 }
+/* The count + caption button that opens the pair drawer. */
+function countButton(cls, kids) {
+  const b = el('button', cls);
+  b.type = 'button';
+  b.append(...kids);
+  return b;
+}
+const pairKey = (it) => Math.min(it.a.id, it.b.id) + '-' + Math.max(it.a.id, it.b.id);
 function pairName(a, b, cls) {
   const d = el('div', cls);
   d.append(nameLink(a), ' ', el('span', 'x', '×'), ' ', nameLink(b));
@@ -296,15 +304,20 @@ function landing(params = new URLSearchParams()) {
   const fh = el('h2', 'feat-h', 'Featured connections');
   fh.id = 'feat-h';
   feat.append(fh);
-  const featRows = FEATURED.map((f) => {
+  /* Each row: the count + its caption are one button (opens the pair drawer); the two names stay profile links. */
+  let featItems = [];
+  const featRows = FEATURED.map((f, i) => {
     const r = el('div', 'feat-row');
-    const top = el('div', 'feat-top');
-    const n = el('div', 'feat-n skel', '00');
-    top.append(n, pairName(f.a, f.b, 'feat-pair'));
-    const note = el('div', 'feat-note', 'Projects together');
-    r.append(top, note);
+    const n = el('span', 'feat-n skel', '00');
+    const note = el('span', 'feat-note pc-note');
+    const cap = el('span', 'pc-cap', 'Projects together');
+    note.append(cap, el('span', 'pc-arr', '→'));
+    const btn = countButton('pc feat-pc', [n, note]);
+    btn.disabled = true; // until the counts are in
+    btn.onclick = () => openPair(featItems, i, btn);
+    r.append(btn, pairName(f.a, f.b, 'feat-pair'));
     feat.append(r);
-    return { f, n, note };
+    return { f, n, cap, btn };
   });
   row.append(left, feat);
   main.append(head, row);
@@ -327,6 +340,7 @@ function landing(params = new URLSearchParams()) {
   let wins = eras; // narrowed to eras with at least minRows pairs once the data is in
   let sel = parseTopParams(params, eras.map((w) => w.id));
   let shown = 10;
+  let tableItems = []; // the rows shown, as pair-drawer items (set by render)
   let data = null;
 
   /* The sentence. Each select is a token: primary text, purple underline, a muted ▾, sized to its selected text. */
@@ -433,14 +447,27 @@ function landing(params = new URLSearchParams()) {
     const all = rankedFor(win, sel.pairing, 20);
     const total = data.counts[sel.pairing]?.[win.id] ?? all.length;
     const ranked = all.slice(0, shown);
-    const rows = ranked.map((t) => {
+    /* the pair drawer's stepper walks exactly the rows shown, in this order */
+    const win0 = wins.find((w) => w.id === sel.decade) || wins[0];
+    const pr0 = PAIRINGS.find((x) => x.id === sel.pairing) || PAIRINGS[0];
+    tableItems = ranked.map((t) => ({ a: t.a, b: t.b, count: t.projects, roles: t.roles, era: win0, pairing: pr0.id, scope: (win0.id === 'all' ? 'All time' : win0.label) + ' · ' + pr0.scope }));
+    const countCell = (t, i) => {
+      const note = el('span', 'pc-note');
+      note.append(el('span', 'pc-cap', 'Projects together'), el('span', 'pc-arr', '→'));
+      const b = countButton('pc tc-pc', [el('span', 'tc-n', pad2(t.projects)), note]);
+      b.dataset.pk = pairKey(tableItems[i]);
+      b.setAttribute('aria-label', t.projects + ' projects together, ' + t.a.name + ' and ' + t.b.name + ': show the list');
+      b.onclick = () => openPair(tableItems, i, b);
+      return b;
+    };
+    const rows = ranked.map((t, i) => {
       const r = el('div', 'topc-row');
       r.setAttribute('role', 'row');
       [
         el('div', 'tc-rank', pad2(t.rank)),
         pairName(t.a, t.b, 'tc-pair'),
         el('div', 'tc-roles', t.roles.join(' + ')),
-        el('div', 'tc-n', pad2(t.projects)),
+        countCell(t, i),
         el('div', 'tc-yrs', years(t.first, t.last)),
       ].forEach((c) => {
         c.setAttribute('role', 'cell');
@@ -461,6 +488,7 @@ function landing(params = new URLSearchParams()) {
   }
   /* A choice from the selects: new history entry, rows back to 10. An era that empties the pairing falls back. */
   function pick(next) {
+    closePair(false);
     const hasPairs = (s) => !data || rankedFor(wins.find((w) => w.id === s.decade) || wins[0], s.pairing, 1).length > 0;
     let hash;
     ({ sel, hash } = applyChoice(next, hasPairs));
@@ -473,6 +501,7 @@ function landing(params = new URLSearchParams()) {
   homeSync = (q) => {
     const next = parseTopParams(q, wins.map((w) => w.id));
     if (next.decade === sel.decade && next.pairing === sel.pairing) return;
+    closePair(false);
     sel = next;
     shown = 10;
     render(true);
@@ -488,17 +517,152 @@ function landing(params = new URLSearchParams()) {
         wins = eras.filter((w) => w.id === 'all' || (data.counts.all[w.id] || 0) >= data.method.minRows);
         [...eraTok.s.options].forEach((o) => !wins.some((w) => w.id === o.value) && o.remove());
         if (!wins.some((w) => w.id === sel.decade)) sel = { ...sel, decade: 'all' };
-        featRows.forEach(({ f, n, note }) => {
+        featItems = featRows.map(({ f, n, cap, btn }) => {
           const pair = data.pairs.find((x) => x.a.id === Math.min(f.a.id, f.b.id) && x.b.id === Math.max(f.a.id, f.b.id));
           const s = pair && pairSummary(pair, ALL_TIME, 'all');
+          const count = s ? s.projects : 0;
+          const roles = s ? (s.a.id === f.a.id ? s.roles : [...s.roles].reverse()) : [];
           n.classList.remove('skel');
-          n.textContent = pad2(s ? s.projects : 0);
-          if (s) note.textContent = 'Projects together · ' + (s.a.id === f.a.id ? s.roles : [...s.roles].reverse()).join(' + ');
+          n.textContent = pad2(count);
+          if (s) cap.textContent = 'Projects together · ' + roles.join(' + ');
+          const a = { ...f.a, g: (s && (s.a.id === f.a.id ? s.a : s.b).g) || 0 };
+          const b = { ...f.b, g: (s && (s.a.id === f.b.id ? s.a : s.b).g) || 0 };
+          const item = { a, b, count, roles, era: ALL_TIME, pairing: 'all', scope: 'all projects' };
+          btn.disabled = !count;
+          btn.dataset.pk = pairKey(item);
+          btn.setAttribute('aria-label', count + ' projects together, ' + f.a.name + ' and ' + f.b.name + ': show the list');
+          return item;
         });
         src.textContent = 'Counted from TMDB credits on ' + data.generatedAt + ': films with ' + data.method.minVotes + '+ votes, no documentaries, no shorts under ' + data.method.minRuntime + ' minutes. Two people count a project when both are credited on it as cast (any billing) or as director, writer, cinematographer, composer or editor; Self, archive footage and uncredited roles never count. Sequels count separately. A pair needs at least one of ' + data.method.seeds + ' seed names. Ties go to the pair with more distinct projects (franchises count once), then the most recent.';
         render(false);
       })
       .catch(failed);
+  }
+
+  /* ---------- pair drawer: the profile's shared-projects drawer in pair mode (renderPairDrawer in grid.js) ----------
+     A count button opens it with the projects behind that number (same era and pairing, same classification as
+     the build script: sharedProjects in data.js). ‹ › walk the rows shown (table or Featured), in that order.
+     Slide, Esc, focus to × and back, as on profiles; a click outside closes it too. */
+  const drawer = el('aside', 'drawer');
+  drawer.hidden = true;
+  drawer.setAttribute('role', 'region');
+  frame.append(drawer);
+  let dOpen = null; // { items, i, origin }
+  const lists = new Map(); // pair + era + pairing -> { list, people } | { error }
+  const listKey = (it) => pairKey(it) + '|' + it.era.id + '|' + it.pairing;
+  function loadItem(it) {
+    const k = listKey(it);
+    if (lists.has(k)) return;
+    lists.set(k, null);
+    sharedProjects(it.a.id, it.b.id, data.method.minVotes)
+      .then((res) => {
+        const list = res.films.filter((f) => countsFor(f.bits, it.pairing) && f.year >= it.era.from && f.year <= it.era.to);
+        if (list.length !== it.count && import.meta.env.DEV) {
+          console.warn('[pair drawer] ' + it.a.name + ' × ' + it.b.name + ': the table says ' + it.count + ', TMDB now lists ' + list.length + ' (' + it.scope + '); showing the actual list', list.map((f) => f.year + ' ' + f.title));
+        }
+        lists.set(k, { list, people: res.people });
+      })
+      .catch((e) => lists.set(k, { error: e }))
+      .finally(() => dOpen && listKey(dOpen.items[dOpen.i]) === k && renderPair());
+  }
+  function placePair() {
+    if (drawer.hidden) return;
+    const f = frame.getBoundingClientRect();
+    const inner = f.left + 1;
+    const right = f.right - 1;
+    /* Anchor: the Featured divider when it is a vertical line, else the 880 / 660 / 220 grid lines (as on profiles). */
+    const featLine = getComputedStyle(feat).borderLeftWidth !== '0px' ? feat.getBoundingClientRect().left - inner + 1 : null;
+    const line = [featLine, 880, 660, 220].filter((x) => x !== null).find((x) => right - (inner + x - 1) >= 320) ?? 220;
+    const left = inner + line - 1;
+    drawer.style.left = left + 'px';
+    drawer.style.width = right - left + 'px';
+    drawer.style.setProperty('--dr-head', nav.getBoundingClientRect().bottom + scrollY + 'px');
+  }
+  const onResize = () => (mine !== state.token ? removeEventListener('resize', onResize) : placePair());
+  addEventListener('resize', onResize);
+  function renderPair() {
+    /* the drawer is rebuilt (list loaded, pair switched): keep focus on the same control */
+    const f = document.activeElement;
+    const keep = f && drawer.contains(f) ? ['dr-x', 'dr-prev', 'dr-next', 'dr-retry'].find((c) => f.classList.contains(c)) || 'dr-x' : null;
+    drawRender();
+    if (keep) (drawer.querySelector('.' + keep) || drawer.querySelector('.dr-x')).focus({ preventScroll: true });
+  }
+  function drawRender() {
+    const it = dOpen.items[dOpen.i];
+    const c = lists.get(listKey(it));
+    const ok = c && c.list;
+    /* roles beneath each name: every role they hold on the listed projects, else the table's */
+    const person = (p, fallback) => {
+      const info = (ok && c.people[p.id]) || {};
+      const kinds = ok ? [...new Set(c.list.flatMap((f) => f.kinds[p.id] || []))] : [];
+      const g = info.gender || p.g || 0;
+      return { id: p.id, name: p.name, photo: info.photo || null, roles: kinds.length ? kinds.map((k) => (k === 'Actor' && g === 1 ? 'Actress' : k)) : [fallback].filter(Boolean) };
+    };
+    renderPairDrawer(drawer, { a: person(it.a, it.roles[0]), b: person(it.b, it.roles[1]), count: it.count, scope: it.scope }, c ? (c.error ? { error: true } : c.list) : null, {
+      onClose: () => closePair(true),
+      step: dOpen.items.length > 1 ? stepPair : null,
+      rank: dOpen.i + 1,
+      total: dOpen.items.length,
+      href: (id) => '#/p/' + id,
+      onRetry: () => {
+        lists.delete(listKey(it));
+        loadItem(it);
+        renderPair();
+      },
+    });
+  }
+  function openPair(items, i, origin) {
+    const same = dOpen && listKey(dOpen.items[dOpen.i]) === listKey(items[i]);
+    if (same) return closePair(true);
+    const wasOpen = !!dOpen;
+    dOpen = { items, i, origin };
+    loadItem(items[i]);
+    renderPair();
+    if (!wasOpen) {
+      clearTimeout(drawer._t);
+      drawer.hidden = false;
+      placePair();
+      drawer.getBoundingClientRect(); // commit the off-screen start so the slide runs
+      drawer.classList.add('open');
+      document.addEventListener('mousedown', outsidePair, true);
+      onEsc = () => closePair(true);
+    }
+    drawer.querySelector('.dr-x').focus({ preventScroll: true });
+  }
+  function stepPair(d) {
+    const n = dOpen.items.length;
+    dOpen.i = (dOpen.i + d + n) % n;
+    loadItem(dOpen.items[dOpen.i]);
+    renderPair();
+  }
+  function closePair(refocus) {
+    if (!dOpen) return;
+    const last = dOpen.items[dOpen.i];
+    const origin = dOpen.origin;
+    dOpen = null;
+    onEsc = null;
+    document.removeEventListener('mousedown', outsidePair, true);
+    drawer.classList.remove('open');
+    const done = () => {
+      if (dOpen) return;
+      drawer.hidden = true;
+      delete drawer.dataset.pid;
+    };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) done();
+    else drawer._t = setTimeout(done, 260); // the 240ms slide, plus a frame
+    if (!refocus) return;
+    /* back to the count of the pair last shown, if it is on screen; else the one that opened the drawer */
+    const scope = (origin && origin.closest('.topc-rows, .feat')) || document;
+    const t = scope.querySelector('.pc[data-pk="' + pairKey(last) + '"]') || origin;
+    if (t && t.isConnected) t.focus({ preventScroll: true });
+  }
+  function outsidePair(e) {
+    if (drawer.contains(e.target) || e.target.closest('.pc')) return; // a count button switches or toggles itself
+    const origin = dOpen.origin;
+    closePair(false);
+    setTimeout(() => {
+      if (!document.activeElement || document.activeElement === document.body) origin.focus({ preventScroll: true });
+    }, 0);
   }
 
   topBand.append(th, sentenceBox, table, moreRow, src);

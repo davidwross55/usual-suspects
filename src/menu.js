@@ -158,7 +158,10 @@ export function attachMenu(select, labelId) {
     if (action === 'tab') return close(true); // focus is back on the trigger; the browser's Tab moves on from it
     e.preventDefault();
     if (action === 'open') return open();
-    if (action === 'close') return close(true);
+    if (action === 'close') {
+      e.stopPropagation(); // Esc closes the menu only, not the page's drawer
+      return close(true);
+    }
     if (action === 'select') return choose(st.active);
     st = { ...state };
     setActive(state.active);
