@@ -126,6 +126,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* The filter sentence: "Most projects together between [pairing ▾] [era ▾]". Static words muted, the two native
    selects are tokens (primary text, 2px purple underline, a muted ▾). Wraps like text; tokens never split. */
 .topc-sentence { margin: 0; font-size: clamp(18px, 1.2vw + 11px, 28px); font-weight: 500; letter-spacing: -.02em; line-height: 1.6; color: var(--muted); }
+.topc-era { white-space: nowrap; } /* "in the" never ends a line without its era */
 .tok { position: relative; display: inline-block; white-space: nowrap; }
 .tok select {
   appearance: none; -webkit-appearance: none; field-sizing: content;

@@ -10,7 +10,7 @@
  *   - every film is its own project (sequels separate); a TV series is one project however many seasons (the
  *     profile groups seasons; the homepage crawl is films only).
  * Pairings (homepage filter) only choose WHICH role combination a film must show; they never change the rule:
- *   all                any two people (any key roles)
+ *   all                all cast & crew (any two people, any key roles)
  *   actor-director     one acted, the other directed
  *   actor-actor        both acted
  *   director-composer  one directed, the other composed
@@ -83,7 +83,7 @@ export function compareConnections(a, b) {
 /* ---------- role pairings ---------- */
 
 export const BIT = {
-  ALL: 1, // any two people
+  ALL: 1, // all cast & crew (any two people)
   AD_A: 4, // actor-director: a acted, b directed
   AD_B: 8, // actor-director: b acted, a directed
   AA: 16, // actor-actor
@@ -95,7 +95,7 @@ export const BIT = {
  * id: URL value; phrase: the sentence filter's words; first/second: the bit set when a / b holds the first role.
  */
 export const PAIRINGS = [
-  { id: 'all', phrase: 'any two people', first: BIT.ALL, second: BIT.ALL },
+  { id: 'all', phrase: 'all cast & crew', first: BIT.ALL, second: BIT.ALL },
   { id: 'actor-director', phrase: 'actors + directors', first: BIT.AD_A, second: BIT.AD_B },
   { id: 'actor-actor', phrase: 'actors + actors', first: BIT.AA, second: BIT.AA },
   { id: 'director-composer', phrase: 'directors + composers', first: BIT.DC_A, second: BIT.DC_B },
@@ -166,18 +166,20 @@ export function classifyFilm(details, anchor = null) {
 
 /* ---------- eras, ranking, URL and sentence ---------- */
 
-/* All time, then decades (newest first, down to the 1960s). */
+/* All time, then decades (newest first, down to the 1960s). phrase: the era select's option label; connector: the
+   static words before the select ("of all time", "in the 1990s"). */
 export function connectionWindows(currentYear) {
-  const wins = [{ id: 'all', label: 'All time', phrase: 'of all time', from: -Infinity, to: Infinity }];
+  const wins = [{ id: 'all', label: 'All time', phrase: 'all time', connector: 'of', from: -Infinity, to: Infinity }];
   for (let d = Math.floor(currentYear / 10) * 10; d >= 1960; d -= 10) {
-    wins.push({ id: d + 's', label: d + 's', phrase: 'in the ' + d + 's', from: d, to: d + 9 });
+    wins.push({ id: d + 's', label: d + 's', phrase: d + 's', connector: 'in the', from: d, to: d + 9 });
   }
   return wins;
 }
 export const ALL_TIME = connectionWindows(2000)[0];
 
 /* The filter sentence: "Most projects together between actors + directors in the 1990s" (no period). */
-export const sentence = (pairing, win) => 'Most projects together between ' + pairing.phrase + ' ' + win.phrase;
+export const connectorFor = (eraId) => (eraId === 'all' ? 'of' : 'in the');
+export const sentence = (pairing, win) => 'Most projects together between ' + pairing.phrase + ' ' + connectorFor(win.id) + ' ' + win.phrase;
 
 /*
  * One stored pair inside a window, for a pairing: its summary plus display order and role labels, or null when no

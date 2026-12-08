@@ -5,7 +5,7 @@ import { search, getProfile } from './data.js';
 import { img } from './tmdb.js';
 import { draw, hero, stripFrame, fitName } from './grid.js';
 import { TRY, TAGLINE, FEATURED } from './featured.js';
-import { PAIRINGS, rankPairs, pairSummary, connectionWindows, parseTopParams, serializeTopParams, ALL_TIME } from './pairings.js';
+import { PAIRINGS, rankPairs, pairSummary, connectionWindows, parseTopParams, serializeTopParams, connectorFor, ALL_TIME } from './pairings.js';
 
 const app = document.getElementById('app');
 const HINT = 'Click a collaborator tile or a ringed face to see shared projects · click any other face to open their page';
@@ -349,7 +349,11 @@ function landing(params = new URLSearchParams()) {
   const eraTok = token('Era', eras.map((w) => [w.id, w.phrase]), (v) => pick({ ...sel, decade: v }));
   const lead = el('span', 'topc-lead', 'Most projects together between');
   lead.id = 'topc-lead';
-  p.append(lead, ' ', pairTok.wrap, ' ', eraTok.wrap);
+  /* "of" / "in the": static muted words, kept on one line with the era select (nowrap + a no-break space). */
+  const connector = el('span', 'topc-conn');
+  const eraGroup = el('span', 'topc-era');
+  eraGroup.append(connector, '\u00a0', eraTok.wrap);
+  p.append(lead, ' ', pairTok.wrap, ' ', eraGroup);
   sentenceBox.append(p);
   /* field-sizing: content sizes a select to its text where supported; elsewhere, measure the selected text. */
   const fits = CSS.supports('field-sizing', 'content');
@@ -414,6 +418,7 @@ function landing(params = new URLSearchParams()) {
   function render(animate) {
     pairTok.s.value = sel.pairing;
     eraTok.s.value = sel.decade;
+    connector.textContent = connectorFor(sel.decade);
     sizeTok(pairTok);
     sizeTok(eraTok);
     if (!data) return;

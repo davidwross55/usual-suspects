@@ -14,7 +14,7 @@
  *   /movie/{id}?append_to_response=credits is fetched once.
  * - Counting is src/pairings.js, the one rule every surface uses: two people credited on the same film (cast at any
  *   billing, or a key crew job; never Self, archive footage or uncredited; never a short under 40 min). The bits say
- *   which pairings each film counts for (any two people; actors + directors; actors + actors; directors + composers).
+ *   which pairings each film counts for (all cast & crew; actors + directors; actors + actors; directors + composers).
  * - A pair is ranked only if one side is a seed, so every shared film was crawled (counts are complete for films
  *   with MIN_VOTES+ votes). There is no popularity floor: Top connections ranks most projects together.
  * - Stored: the union of the top PER_WINDOW pairs of every era x pairing (the page shows at most 20, so its top 20 is

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   BIT, filmRoles, pairBits, classifyFilm, isShort, isCountedCast, isCountedCrew, summarize, rankPairs, pairSummary,
-  connectionWindows, PAIRINGS, pairingById, sentence, parseTopParams, serializeTopParams,
+  connectionWindows, PAIRINGS, pairingById, sentence, connectorFor, parseTopParams, serializeTopParams,
 } from '../src/pairings.js';
 import { indexProfile, projectsWith, rankedConnections } from '../src/model.js';
 
@@ -116,10 +116,13 @@ assert.equal(classifyFilm({ ...film, runtime: 13 }).size, 0, 'a short counts for
 /* ---- the filter sentence ---- */
 {
   const W = Object.fromEntries(connectionWindows(2026).map((w) => [w.id, w]));
-  assert.deepEqual(PAIRINGS.map((p) => p.phrase), ['any two people', 'actors + directors', 'actors + actors', 'directors + composers']);
-  assert.deepEqual(connectionWindows(2026).map((w) => w.phrase), ['of all time', 'in the 2020s', 'in the 2010s', 'in the 2000s', 'in the 1990s', 'in the 1980s', 'in the 1970s', 'in the 1960s']);
+  assert.deepEqual(PAIRINGS.map((p) => [p.id, p.phrase]), [['all', 'all cast & crew'], ['actor-director', 'actors + directors'], ['actor-actor', 'actors + actors'], ['director-composer', 'directors + composers']]);
+  assert.deepEqual(connectionWindows(2026).map((w) => w.phrase), ['all time', '2020s', '2010s', '2000s', '1990s', '1980s', '1970s', '1960s'], 'era options carry no preposition');
+  assert.equal(connectorFor('all'), 'of', 'all time -> "of"');
+  for (const w of connectionWindows(2026).slice(1)) assert.equal(connectorFor(w.id), 'in the', w.id + ' -> "in the"');
   assert.equal(sentence(pairingById('actor-director'), W['1990s']), 'Most projects together between actors + directors in the 1990s');
-  assert.equal(sentence(pairingById('all'), W.all), 'Most projects together between any two people of all time');
+  assert.equal(sentence(pairingById('all'), W.all), 'Most projects together between all cast & crew of all time');
+  assert.equal(sentence(pairingById('director-composer'), W['1990s']), 'Most projects together between directors + composers in the 1990s');
   for (const p of PAIRINGS) for (const w of Object.values(W)) assert.ok(!sentence(p, w).endsWith('.'), 'no period');
 }
 
