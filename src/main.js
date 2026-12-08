@@ -308,16 +308,13 @@ function landing(params = new URLSearchParams()) {
   let featItems = [];
   const featRows = FEATURED.map((f, i) => {
     const r = el('div', 'feat-row');
-    const n = el('span', 'feat-n skel', '00');
-    const note = el('span', 'feat-note pc-note');
-    const cap = el('span', 'pc-cap', 'Projects together');
-    note.append(cap, el('span', 'pc-arr', '→'));
-    const btn = countButton('pc feat-pc', [n, note]);
+    const n = el('span', 'feat-n pc-cap skel', '00');
+    const btn = countButton('pc feat-pc', [n]);
     btn.disabled = true; // until the counts are in
     btn.onclick = () => openPair(featItems, i, btn);
     r.append(btn, pairName(f.a, f.b, 'feat-pair'));
     feat.append(r);
-    return { f, n, cap, btn };
+    return { f, n, btn };
   });
   row.append(left, feat);
   main.append(head, row);
@@ -452,9 +449,7 @@ function landing(params = new URLSearchParams()) {
     const pr0 = PAIRINGS.find((x) => x.id === sel.pairing) || PAIRINGS[0];
     tableItems = ranked.map((t) => ({ a: t.a, b: t.b, count: t.projects, roles: t.roles, era: win0, pairing: pr0.id, scope: (win0.id === 'all' ? 'All time' : win0.label) + ' · ' + pr0.scope }));
     const countCell = (t, i) => {
-      const note = el('span', 'pc-note');
-      note.append(el('span', 'pc-cap', 'Projects together'), el('span', 'pc-arr', '→'));
-      const b = countButton('pc tc-pc', [el('span', 'tc-n', pad2(t.projects)), note]);
+      const b = countButton('pc tc-pc', [el('span', 'tc-n pc-cap', pad2(t.projects))]);
       b.dataset.pk = pairKey(tableItems[i]);
       b.setAttribute('aria-label', t.projects + ' projects together, ' + t.a.name + ' and ' + t.b.name + ': show the list');
       b.onclick = () => openPair(tableItems, i, b);
@@ -517,14 +512,13 @@ function landing(params = new URLSearchParams()) {
         wins = eras.filter((w) => w.id === 'all' || (data.counts.all[w.id] || 0) >= data.method.minRows);
         [...eraTok.s.options].forEach((o) => !wins.some((w) => w.id === o.value) && o.remove());
         if (!wins.some((w) => w.id === sel.decade)) sel = { ...sel, decade: 'all' };
-        featItems = featRows.map(({ f, n, cap, btn }) => {
+        featItems = featRows.map(({ f, n, btn }) => {
           const pair = data.pairs.find((x) => x.a.id === Math.min(f.a.id, f.b.id) && x.b.id === Math.max(f.a.id, f.b.id));
           const s = pair && pairSummary(pair, ALL_TIME, 'all');
           const count = s ? s.projects : 0;
           const roles = s ? (s.a.id === f.a.id ? s.roles : [...s.roles].reverse()) : [];
           n.classList.remove('skel');
           n.textContent = pad2(count);
-          if (s) cap.textContent = 'Projects together · ' + roles.join(' + ');
           const a = { ...f.a, g: (s && (s.a.id === f.a.id ? s.a : s.b).g) || 0 };
           const b = { ...f.b, g: (s && (s.a.id === f.b.id ? s.a : s.b).g) || 0 };
           const item = { a, b, count, roles, era: ALL_TIME, pairing: 'all', scope: 'all projects' };

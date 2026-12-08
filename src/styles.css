@@ -102,7 +102,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .feat { min-width: 0; border-left: 1px solid var(--line); }
 /* 50px header, as the profile's "Closest collaborators" */
 .feat-h { margin: 0; height: 50px; display: flex; align-items: center; padding: 0 32px; border-bottom: 1px solid var(--line); font: 400 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.feat-row { display: grid; grid-template-columns: 32px 56px 16px minmax(0, 1fr) 32px; grid-template-rows: 18px auto auto 30px; border-bottom: 1px solid var(--line); }
+.feat-row { display: grid; grid-template-columns: 32px 56px 16px minmax(0, 1fr) 32px; grid-template-rows: 22px auto 22px; border-bottom: 1px solid var(--line); }
 .feat-row:last-child { border-bottom: 0; } /* the band's rule closes the list when Featured is the taller column */
 /* Narrow: Featured goes under the search; the divider becomes a full-width rule. */
 @media (max-width: 1000px) {
@@ -112,35 +112,29 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* The count and its caption are one button laid over the whole row (subgrid, so they keep their places); the two
    names sit on top of it as their own profile links. */
 .feat-pc { grid-column: 1 / -1; grid-row: 1 / -1; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; }
-.feat-pc .feat-n { grid-column: 2; grid-row: 2 / 4; align-self: start; }
-.feat-pc .feat-note { grid-column: 4; grid-row: 3; margin: 8px 0 0; }
+.feat-pc .feat-n { grid-column: 2; grid-row: 2; align-self: start; }
 .feat-pair { grid-column: 4; grid-row: 2; position: relative; z-index: 1; margin-top: 6px; }
 .feat-n { min-width: 56px; font: 34px/1 var(--mono); letter-spacing: -.04em; color: var(--film); font-variant-numeric: tabular-nums; }
 .feat-pair { font-size: 22px; font-weight: 500; letter-spacing: -.025em; line-height: 1.1; }
 .x { color: var(--film); }
-.feat-note { font: 10px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-/* Count buttons (Featured and the Top connections table): open the pair drawer. Signifier: the arrow after the
-   caption. Hover (only where hover exists) and focus-visible follow the link rule: --film text and the drawn
-   underline on the caption; focus-visible also gets a 2px purple ring. */
+/* Count buttons (Featured and the Top connections table): the number alone opens the pair drawer. Hover (only where
+   hover exists) and focus-visible follow the link rule: the drawn underline under the number; focus-visible also
+   gets a 2px purple ring. */
 .pc { appearance: none; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .pc:disabled { cursor: default; }
-.pc-note { display: inline-flex; align-items: baseline; white-space: nowrap; }
 .pc-cap {
   background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-size: 0% 1px; background-position: 100% 100%;
   transition: background-size 280ms cubic-bezier(0.2, 0.7, 0.2, 1), color 160ms ease;
 }
-.pc-arr { display: inline-block; margin-left: 6px; color: var(--film); transition: transform 160ms ease; }
 .pc:focus { outline: none; }
 .pc:focus-visible { outline: 2px solid var(--film); outline-offset: 2px; }
 .feat-pc:focus-visible { outline-offset: -3px; }
 .pc:focus-visible .pc-cap { color: var(--film); background-size: 100% 1px; background-position: 0% 100%; }
 @media (hover: hover) {
   .pc:not(:disabled):hover .pc-cap { color: var(--film); background-size: 100% 1px; background-position: 0% 100%; }
-  .pc:not(:disabled):hover .pc-arr { transform: translateX(3px); }
 }
-@media (prefers-reduced-motion: reduce) { .pc-cap, .pc-arr { transition: none; } }
-.tc-pc { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 6px 0; }
-.tc-pc .pc-note { font: 10px/1.2 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .pc-cap { transition: none; } }
+.tc-pc { justify-self: start; padding: 4px 6px; margin-left: -6px; } /* the ring hugs the number */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 /* square outlined profile links: "Name →" */
 
@@ -214,7 +208,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .topc-rows.swap { animation: none; } }
 .topc-retry { padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; background: none; border: 0; cursor: pointer; }
 .topc-empty { padding: 28px 32px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
-.topc-row { display: grid; grid-template-columns: 80px minmax(260px, 1fr) 190px 170px 130px; align-items: center; min-height: 72px; padding: 0 32px; border-bottom: 1px solid var(--line); }
+.topc-row { display: grid; grid-template-columns: 80px minmax(260px, 1fr) 190px 130px 150px; align-items: center; min-height: 72px; padding: 0 32px; border-bottom: 1px solid var(--line); }
 .topc-cols { min-height: 0; padding: 12px 32px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
 .tc-rank { font: 12px/1 var(--mono); color: var(--dim); }
 .tc-pair { font-size: 24px; font-weight: 500; letter-spacing: -.025em; line-height: 1.15; padding: 10px 16px 10px 0; }
@@ -226,8 +220,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .topc-row { grid-template-columns: 56px minmax(0, 1fr) 120px 80px 100px; }
   .tc-pair { font-size: 20px; }
   .tc-roles { padding-right: 12px; }
-  .tc-pc { flex-direction: row; align-items: baseline; gap: 0; }
-  .tc-pc .pc-cap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } /* the aria-label still says it */
 }
 /* Loading: static blocks in the real row grid, so nothing shifts when the data arrives. */
 .skel-bar { display: block; height: 12px; width: 60%; background: #17171c; }
