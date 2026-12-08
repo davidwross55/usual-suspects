@@ -121,10 +121,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .topc-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; padding: 20px 32px; border-bottom: 1px solid var(--line); }
 .topc-head h2 { margin: 0; font-size: 40px; font-weight: 600; letter-spacing: -.04em; }
 .topc-note { font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.decades { flex-wrap: wrap; padding: 16px 32px; border-bottom: 1px solid var(--line); row-gap: 8px; }
+.decades { flex-wrap: wrap; row-gap: 8px; }
+/* Filter rows (ERA, PAIRING): a small mono eyebrow, then the control. Each row is ruled, frame to frame. */
+.topc-filter { display: flex; align-items: center; gap: 16px; padding: 14px 32px; border-bottom: 1px solid var(--line); }
+.topc-eb { flex: none; width: 72px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.kc.pairing { --type: var(--film); }
+/* Show more: the chip's square bordered style, no square marker */
+.topc-more { padding: 16px 32px; border-bottom: 1px solid var(--line); }
+.topc-more[hidden] { display: none; }
+.kc.topc-more-b { --type: var(--film); color: var(--text); }
 .topc-table { overflow-x: auto; }
-/* 8 rows' worth of height so switching windows never jumps; rows crossfade */
-.topc-rows { min-height: calc(8 * 73px); }
+/* rows crossfade on a filter change */
+.topc-rows { min-height: calc(10 * 73px); } /* 10 rows' worth, so switching filters never jumps */
 .topc-rows.swap { animation: dr-swap 150ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .topc-rows.swap { animation: none; } }
 .topc-empty { padding: 28px 32px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }

@@ -5,7 +5,7 @@ import { search, getProfile } from './data.js';
 import { img } from './tmdb.js';
 import { draw, hero, stripFrame, fitName } from './grid.js';
 import { TRY, TAGLINE } from './featured.js';
-import { connectionWindows, rankWindow } from './model.js';
+import { PAIRINGS, pairingById, rankPairs, connectionWindows } from './pairings.js';
 import CONNECTIONS from './topConnections.json';
 
 const app = document.getElementById('app');
@@ -303,8 +303,9 @@ function landing(params = new URLSearchParams()) {
   row.append(left, feat);
   main.append(head, row);
 
-  /* Top connections: precomputed pairs (scripts/build-top-connections.mjs), re-ranked here for the chosen window.
-     Windows with fewer than minRows qualifying pairs get no button. The choice lives in the hash (#/?decade=1990s). */
+  /* Top connections: precomputed pairs (scripts/build-top-connections.mjs), ranked here by src/pairings.js for the
+     chosen era and pairing; no TMDB calls. Eras with fewer than minRows ALL pairs get no button. Both choices live in
+     the hash (#/?decade=1990s&pairing=actor-actor; defaults omitted). 10 rows, then up to 20 with Show more. */
   const topBand = el('section', 'band topc');
   topBand.setAttribute('aria-labelledby', 'topc-h');
   const th = el('div', 'topc-head');
@@ -312,12 +313,17 @@ function landing(params = new URLSearchParams()) {
   h.id = 'topc-h';
   const caption = el('div', 'topc-note');
   th.append(h, caption);
-  const wins = connectionWindows(new Date().getFullYear()).filter((w) => w.id === 'all' || (CONNECTIONS.windows[w.id] || 0) >= CONNECTIONS.method.minRows);
+  const C = CONNECTIONS.counts;
+  const wins = connectionWindows(new Date().getFullYear()).filter((w) => w.id === 'all' || (C.all[w.id] || 0) >= CONNECTIONS.method.minRows);
   let current = wins.find((w) => w.id === params.get('decade')) || wins[0];
+  let pairing = pairingById(params.get('pairing'));
+  let shown = 10;
+  const rankedFor = (w, pr, limit = Infinity) => rankPairs(CONNECTIONS.pairs, w, pr.id, { limit });
 
+  /* ERA: the radiogroup in the Order toggle's square style, as before. */
   const seg = el('div', 'seg decades');
   seg.setAttribute('role', 'radiogroup');
-  seg.setAttribute('aria-label', 'Time window');
+  seg.setAttribute('aria-labelledby', 'topc-era');
   const radios = wins.map((w) => {
     const b = el('button', 'lab', w.label);
     b.type = 'button';
@@ -334,6 +340,32 @@ function landing(params = new URLSearchParams()) {
     e.preventDefault();
     choose(wins[(to + wins.length) % wins.length], true);
   };
+  const filterRow = (id, label, control) => {
+    const r = el('div', 'topc-filter');
+    const eb = el('div', 'topc-eb', label);
+    eb.id = id;
+    r.append(eb, control);
+    return r;
+  };
+
+  /* PAIRING: the Film/TV key chips (square, bordered, filled square when on). Single-select, one always on; a
+     pairing with no pairs in the current era is dimmed and disabled. */
+  const pchips = el('div', 'kcs');
+  pchips.setAttribute('role', 'group');
+  pchips.setAttribute('aria-labelledby', 'topc-pairing');
+  const pbtns = PAIRINGS.map((pr) => {
+    const b = el('button', 'kc lab pairing');
+    b.type = 'button';
+    b.append(el('i', 'ks'), pr.label);
+    b.onclick = () => {
+      if (b.disabled || pr === pairing) return;
+      pairing = pr;
+      shown = 10;
+      update(true);
+    };
+    pchips.append(b);
+    return b;
+  });
 
   const table = el('div', 'topc-table');
   table.setAttribute('role', 'table');
@@ -348,8 +380,27 @@ function landing(params = new URLSearchParams()) {
   const rowsBox = el('div', 'topc-rows');
   table.append(hr, rowsBox);
 
-  function renderRows(animate) {
-    const ranked = rankWindow(CONNECTIONS.pairs, current, { limit: 8 });
+  /* Show 10 more (up to 20), then Show less. Changing either filter resets to 10. */
+  const moreRow = el('div', 'topc-more');
+  const moreBtn = el('button', 'kc lab topc-more-b');
+  moreBtn.type = 'button';
+  moreBtn.onclick = () => {
+    shown = shown > 10 ? 10 : 20;
+    update(false);
+  };
+  moreRow.append(moreBtn);
+
+  function update(animate) {
+    pbtns.forEach((b, i) => {
+      const pr = PAIRINGS[i];
+      const n = rankedFor(current, pr).length;
+      b.disabled = n === 0;
+      b.setAttribute('aria-pressed', String(pr === pairing));
+      b.title = n === 0 ? 'No pairs in ' + (current.id === 'all' ? 'any era' : 'the ' + current.label) : '';
+    });
+    const all = rankedFor(current, pairing, 20);
+    const ranked = all.slice(0, shown);
+    caption.textContent = current.caption + (pairing.id === 'all' ? ' · well-known names only' : ' · ' + pairing.label.toLowerCase() + ' · at least one well-known name');
     const rows = ranked.map((t) => {
       const r = el('div', 'topc-row');
       r.setAttribute('role', 'row');
@@ -365,8 +416,14 @@ function landing(params = new URLSearchParams()) {
       });
       return r;
     });
-    if (!rows.length) rows.push(el('div', 'topc-empty', 'Not enough pairs in this window'));
+    if (!rows.length) rows.push(el('div', 'topc-empty', 'No ' + (pairing.id === 'all' ? '' : pairing.label.toLowerCase() + ' ') + 'pairs with 2+ projects together in this era'));
     rowsBox.replaceChildren(...rows);
+    moreRow.hidden = all.length <= 10;
+    moreBtn.textContent = shown > 10 ? 'Show less' : 'Show ' + Math.min(10, all.length - 10) + ' more';
+    const q = new URLSearchParams();
+    if (current.id !== 'all') q.set('decade', current.id);
+    if (pairing.id !== 'all') q.set('pairing', pairing.id);
+    history.replaceState(null, '', '#/' + (q.toString() ? '?' + q : ''));
     if (animate) {
       rowsBox.classList.remove('swap');
       void rowsBox.offsetWidth; // restart the crossfade
@@ -383,12 +440,20 @@ function landing(params = new URLSearchParams()) {
       b.tabIndex = on ? 0 : -1;
     });
     if (focus) radios[wins.indexOf(w)].focus();
-    caption.textContent = w.caption;
-    history.replaceState(null, '', w.id === 'all' ? '#/' : '#/?decade=' + w.id);
-    renderRows(changed);
+    if (changed) shown = 10;
+    /* the selected pairing has no pairs in this era: back to ALL CAST + CREW */
+    if (!rankedFor(current, pairing, 1).length) pairing = PAIRINGS[0];
+    update(changed);
   }
 
-  topBand.append(th, seg, table, el('div', 'topc-src', 'Counted from TMDB credits on ' + CONNECTIONS.generatedAt + ': a director plus an actor, composer, editor, cinematographer or writer on the same film; distinct films with ' + CONNECTIONS.method.minVotes + '+ votes. Ties go to the pair with more distinct projects (franchises count once), then the most recent.'));
+  topBand.append(
+    th,
+    filterRow('topc-era', 'Era', seg),
+    filterRow('topc-pairing', 'Pairing', pchips),
+    table,
+    moreRow,
+    el('div', 'topc-src', 'Counted from TMDB credits on ' + CONNECTIONS.generatedAt + ', films with ' + CONNECTIONS.method.minVotes + '+ votes, no documentaries, no shorts under ' + CONNECTIONS.method.minRuntime + ' minutes. All cast + crew: a director plus an actor, composer, editor, cinematographer or writer on the same film, both well-known. Role pairings count only the films where one person had each role (actors: top-billed; composer: original music), and need one well-known name. Sequels count separately. Ties go to the pair with more distinct projects (franchises count once), then the most recent.')
+  );
   choose(current, false);
 
   const jump = (target) => (e) => {

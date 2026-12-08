@@ -24,10 +24,10 @@ export const RULES = {
   coStarsConnectionsFirst: true, // Co-stars: lead, then connected co-stars, then billing (false: by TMDB popularity)
   countSequelsSeparately: true, // every film is its own project; false: a TMDB collection counts once
   dampenSequelTies: true, // equal counts: more distinct franchises/projects ranks higher (compareConnections)
-  latestYears: 5, // homepage Top connections "Latest" window: the last N calendar years
   concurrency: 6,
   /* projects together needed for a click to open the shared-projects drawer; below it, a click opens the profile */
   minTogetherForDrawer: 2,
-  /* homepage Top connections: both people need at least this TMDB popularity (scripts/build-top-connections.mjs) */
+  /* homepage Top connections (src/pairings.js, scripts/build-top-connections.mjs): TMDB popularity floor. ALL CAST +
+     CREW needs both people above it; a role pairing needs at least one. */
   topConnectionsMinPopularity: 1.5,
 };

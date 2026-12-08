@@ -325,40 +325,6 @@ export function compareConnections(a, b) {
 export const distinctUnits = (groups) => new Set(groups.map((g) => (g.collection ? 'c' + g.collection.id : g.key))).size;
 
 /*
- * Top connections windows: All time, Latest (the last RULES.latestYears calendar years, this year included), and
- * decades. Captions follow the header copy.
- */
-export function connectionWindows(currentYear) {
-  const wins = [
-    { id: 'all', label: 'All time', from: -Infinity, to: Infinity, caption: 'Most projects together · well-known names only' },
-    { id: 'latest', label: 'Latest', from: currentYear - RULES.latestYears + 1, to: currentYear, caption: 'Most projects together in the last ' + RULES.latestYears + ' years · well-known names only' },
-  ];
-  for (let d = Math.floor(currentYear / 10) * 10; d >= 1960; d -= 10) {
-    wins.push({ id: d + 's', label: d + 's', from: d, to: d + 9, caption: 'Most projects together in the ' + d + 's · well-known names only' });
-  }
-  return wins;
-}
-
-/*
- * Rank pairs inside a window. pairs: [{ a, b, roles, films: [[year, collectionId or 0], …] }].
- * Counts only films released in the window; a pair needs at least `min` of them. Years = first/last in-window year.
- */
-export function rankWindow(pairs, win, { min = 2, limit = Infinity } = {}) {
-  return pairs
-    .map((p) => {
-      const inside = p.films.filter(([y]) => y >= win.from && y <= win.to);
-      if (inside.length < min) return null;
-      const ys = inside.map(([y]) => y);
-      const units = new Set(inside.map(([, c], i) => (c ? 'c' + c : 'f' + i)));
-      return { ...p, projects: inside.length, distinct: units.size, first: Math.min(...ys), last: Math.max(...ys), name: p.a.name + ' ' + p.b.name };
-    })
-    .filter(Boolean)
-    .sort(compareConnections)
-    .slice(0, limit)
-    .map((p, i) => ({ ...p, rank: i + 1 }));
-}
-
-/*
  * Every repeat collaborator of the root among visible works (min projects together, default 2 = the ring),
  * ranked by projects together desc, then most recent shared year desc, then name. Drives the drawer stepper.
  */
