@@ -5,7 +5,7 @@
  */
 
 /* Homepage tagline, between the title and the search. */
-export const TAGLINE = 'Follow the people who keep making movies together.';
+export const TAGLINE = 'Meet the cliques behind the credits.';
 
 /* "Try" quick picks: a mix of seasoned names (vet) and rising ones (rising). */
 export const TRY = [
