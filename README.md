@@ -1,6 +1,6 @@
 # Usual Suspects
 
-Follow the people who keep making movies together. Usual Suspects shows one person's career film by film: a contact-sheet timeline of their work, with lanes for co-stars, directors, writers, camera, music and producing studio. The key above the timeline filters Film and TV. Click a repeat collaborator to see your shared projects in a side drawer; click anyone else to open their page and keep a breadcrumb trail.
+Follow the people who keep making movies together. Usual Suspects shows one person's career film by film: a contact-sheet timeline of their work, with lanes for co-stars, directors, writers, camera, music and producing studio. The key above the timeline filters Film and TV. Click a repeat collaborator to see your shared projects in a side drawer; click anyone else to open their page (browser back returns to the previous one).
 
 ## Run it
 ```
@@ -36,19 +36,20 @@ The proxy only forwards GET requests for `person/`, `movie/`, `tv/`, `search/per
 - TMDB requires attribution (text is in the footer). TODO: add their official logo per their guidelines.
 - Layout code: `src/grid.js`. Data shaping: `src/model.js`. API + cache: `src/tmdb.js`, `src/data.js`.
 - Demo data is hand-entered from memory.
+- Mobile (768px and narrower): one media block at the end of `src/styles.css` plus `src/sheet.js`. Full-bleed rules, a stacked profile hero, a vertical timeline grouped by decade (lean entries with Show more, a slim sticky overview scrubber), the Film/TV and Order controls inline, and the drawers as bottom sheets over a blurred page.
 
 ## Refreshing the homepage connections
 
-The homepage's "Featured connections" counts and "Top connections" table come from `src/topConnections.json`, which is generated, not live (computing it takes about 2,100 TMDB calls). Rebuild it by hand when you want fresh numbers:
+The homepage's "Featured connections" counts and "Top connections" table (every era x pairing) come from `src/topConnections.json`, which is generated, not live. The counting rule lives in `src/pairings.js`, which the script, the homepage and the profile pages all use. Rebuild it by hand when you want fresh numbers:
 
 ```sh
 node scripts/build-top-connections.mjs
 ```
 
 - It needs a TMDB token: `TMDB_TOKEN` in the environment, or `VITE_TMDB_TOKEN` in `.env`. The token is never printed.
-- It takes about 90 seconds and about 3,300 calls. It prints the strongest pairs before the popularity floor, the number of qualifying pairs per window (All time, Latest, each decade), and the all-time top 8.
-- A decade needs at least 8 qualifying pairs to get a button on the homepage. If an era comes up short, add names from that era to the seed list and re-run.
-- Edit the seed names at the top of the script, the featured pairs and quick picks in `src/featured.js`, and the floor in `RULES.topConnectionsMinPopularity` (`src/config.js`). Commit the regenerated JSON.
+- It takes about a minute and about 9,000 calls (more if TMDB rate-limits). It prints the call count and runtime, the Featured counts, the number of qualifying pairs per era x pairing (warning below 20), and the all-time top 10 of each pairing. There is no popularity floor: the table ranks most projects together, and a pair needs one of its two people on the seed list.
+- A decade needs at least 8 any-two-people pairs to get a button on the homepage, and every era x pairing should have 20+ pairs (the table shows up to 20). If one comes up short, add names from that era and role to the seed list and re-run.
+- Edit the seed names at the top of the script, the Featured pool (`FEATURED_POOL`, rotated daily by `src/rotation.js`) and quick picks in `src/featured.js`. Every pool pair is stored in the JSON; `npm test` fails if one is missing. Commit the regenerated JSON.
 
 ## Design system: Link
 

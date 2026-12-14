@@ -1,20 +1,45 @@
 import './styles.css';
 import './styles/links.css';
 import { APP_NAME, DEMO, RULES } from './config.js';
-import { search, getProfile } from './data.js';
+import { search, getProfile, sharedProjects, personPhoto } from './data.js';
 import { img } from './tmdb.js';
-import { draw, hero, stripFrame, fitName } from './grid.js';
-import { TRY, TAGLINE } from './featured.js';
-import { connectionWindows, rankWindow } from './model.js';
-import CONNECTIONS from './topConnections.json';
+import { draw, hero, stripFrame, fitName, renderPairDrawer, headshot } from './grid.js';
+import { attachMenu, closeAllMenus } from './menu.js';
+import { mobile, lockScroll, scrim, resetSheets } from './sheet.js';
+import { TRY, TAGLINE, FEATURED_POOL, FEATURED_PINS } from './featured.js';
+import { pickFeatured, featuredDateKey, isDateKey } from './rotation.js';
+import { PAIRINGS, rankPairs, pairSummary, connectionWindows, parseTopParams, applyChoice, connectorFor, countsFor, ALL_TIME } from './pairings.js';
 
 const app = document.getElementById('app');
 const HINT = 'Click a collaborator tile or a ringed face to see shared projects · click any other face to open their page';
 /* show: which work types are visible (key chips). Film and TV start on; at least one always stays on. Crew lanes are always on.
    order: 'chrono' or 'pop', mirrored in the hash as ?order=pop so it can be shared. */
-const state = { trail: [], show: { film: true, tv: true }, castExpanded: false, order: 'chrono', token: 0 };
+const state = { show: { film: true, tv: true }, castExpanded: false, order: 'chrono', token: 0 };
 /* Esc closes the drawer of the current profile page (set per page, cleared on the homepage). */
 let onEsc = null;
+/* The homepage's back/forward handler for its Top connections selects (null off the homepage). */
+let homeSync = null;
+let lastHash = null;
+/* Mobile: a drawer is a bottom sheet with a scrim behind it and the page scroll locked while it is open. */
+function sheetMode(dr, on, onTap) {
+  if (on && mobile.matches && !dr._sheet) {
+    dr._sheet = true;
+    lockScroll(true);
+    scrim(onTap);
+  } else if (!on && dr._sheet) {
+    dr._sheet = false;
+    lockScroll(false);
+    scrim(null);
+  }
+}
+/* Mobile drawers are placed by CSS (full width, from the bottom); desktop by the grid lines. Returns true on mobile. */
+function mobilePlace(dr) {
+  if (!mobile.matches) return false;
+  dr.style.left = '';
+  dr.style.width = '';
+  dr.style.removeProperty('--dr-head');
+  return true;
+}
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && onEsc) onEsc(e);
 });
@@ -38,6 +63,22 @@ const go = (id) => {
 };
 
 const SVG = 'http://www.w3.org/2000/svg';
+/* The sentence tokens' chevron on touch (the native select path): a stroked icon, legible at any size. */
+function chevron() {
+  const s = el('span', 'tok-caret tok-caret-native');
+  s.setAttribute('aria-hidden', 'true');
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 12 12');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M2.5 4.5 6 8l3.5-3.5');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.5');
+  path.setAttribute('stroke-linecap', 'square');
+  svg.append(path);
+  s.append(svg);
+  return s;
+}
 /* Magnifier icon, stroke only, decorative. */
 function magnifier(size) {
   const s = document.createElementNS(SVG, 'svg');
@@ -125,7 +166,6 @@ function searchBox(variant) {
       t.append(el('span', 'sname', r.name), el('span', 'smeta', [r.dept, (r.known || []).join(', ')].filter(Boolean).join(' · ')));
       b.append(a, t);
       b.onclick = () => {
-        state.trail = [];
         list.hidden = true;
         input.value = '';
         go(r.id);
@@ -201,9 +241,77 @@ function nameLink(p) {
   a.href = '#/p/' + p.id;
   return a;
 }
+/* The count + caption button that opens the pair drawer. */
+function countButton(cls, kids) {
+  const b = el('button', cls);
+  b.type = 'button';
+  b.append(...kids);
+  return b;
+}
+const pairKey = (it) => Math.min(it.a.id, it.b.id) + '-' + Math.max(it.a.id, it.b.id);
+/*
+ * Homepage pair headshots (Featured and Top connections): initials at once, the photo when it arrives. Lookups are
+ * the cached /person call (personPhoto), made only when the row nears the screen (IntersectionObserver), at most
+ * PHOTO_POOL at a time, and remembered for the session, so a filter change or Show more reuses them.
+ */
+const PHOTO_POOL = 4;
+const photos = new Map(); // person id -> Promise<profile_path | null>
+const photoQueue = [];
+let photoBusy = 0;
+function pumpPhotos() {
+  while (photoBusy < PHOTO_POOL && photoQueue.length) {
+    photoBusy++;
+    photoQueue.shift()();
+  }
+}
+function photoFor(id) {
+  if (!photos.has(id)) {
+    photos.set(id, new Promise((done) => {
+      photoQueue.push(() => personPhoto(id).then(done, () => done(null)).finally(() => {
+        photoBusy--;
+        pumpPhotos();
+      }));
+      pumpPhotos();
+    }));
+  }
+  return photos.get(id);
+}
+const faceSeen = new IntersectionObserver((entries) => {
+  entries.forEach((e) => {
+    if (!e.isIntersecting) return;
+    faceSeen.unobserve(e.target);
+    const { id, name } = e.target.dataset;
+    photoFor(+id).then((photo) => photo && e.target.isConnected && e.target.replaceChildren(headshot(name, photo)));
+  });
+}, { rootMargin: '300px 0px' });
+function pairFace(p) {
+  const slot = el('span', 'pf');
+  slot.dataset.id = p.id;
+  slot.dataset.name = p.name;
+  slot.append(headshot(p.name, null));
+  faceSeen.observe(slot);
+  return slot;
+}
+/* The pair cell, one anatomy for Featured and Top connections: two overlapping headshots, then the names stacked,
+   "A ×" over "B". A long name wraps within its own line (the × stays on A's last word). */
 function pairName(a, b, cls) {
-  const d = el('div', cls);
-  d.append(nameLink(a), ' ', el('span', 'x', '×'), ' ', nameLink(b));
+  const d = el('div', 'pair ' + cls);
+  const faces = el('span', 'pair-faces');
+  faces.setAttribute('aria-hidden', 'true');
+  faces.append(pairFace(a), pairFace(b));
+  const names = el('span', 'pair-names');
+  /* each word unbreakable (no break at a hyphen: "Yiu-Chung"), so a long name wraps only between words */
+  const link = (p) => {
+    const l = nameLink(p);
+    l.replaceChildren(...p.name.split(' ').flatMap((w, i) => (i ? [' ', el('span', 'nw', w)] : [el('span', 'nw', w)])));
+    return l;
+  };
+  const first = el('span', 'pn');
+  first.append(link(a), '\u00a0', el('span', 'x', '×'));
+  const second = el('span', 'pn');
+  second.append(link(b));
+  names.append(first, ' ', second);
+  d.append(faces, names);
   return d;
 }
 
@@ -255,6 +363,19 @@ function fitHomeTitle(h1, text) {
   }
 }
 
+/* Today's Featured connections (src/rotation.js): picked once per page load from the New York date, so resizes,
+   focus and back/forward never re-roll; a tab left open past midnight keeps its three until reload. Dev builds
+   accept ?date=YYYY-MM-DD (before the #) to preview another day; production ignores it (import.meta.env.DEV is a
+   build-time false, so the branch is removed). */
+const FEATURED_DATE = (() => {
+  if (import.meta.env.DEV) {
+    const d = new URLSearchParams(location.search).get('date');
+    if (isDateKey(d)) return d;
+  }
+  return featuredDateKey();
+})();
+const FEATURED = pickFeatured(FEATURED_DATE, FEATURED_POOL, 3, FEATURED_PINS);
+
 /* ---------- landing ---------- */
 function landing(params = new URLSearchParams()) {
   state.token++;
@@ -279,60 +400,104 @@ function landing(params = new URLSearchParams()) {
   const { box, input } = searchBox('big');
   const q = el('div', 'quick');
   q.append(el('span', 'ql', 'Try'));
+  /* The chips sit in a rail: display: contents on desktop (unchanged), a two-row sideways scroller on phones. */
+  const rail = el('div', 'qrail');
   TRY.forEach((p) => {
     const a = el('a', 'qb', p.name);
     a.href = '#/p/' + p.id;
-    q.append(a);
+    rail.append(a);
   });
+  const railEnd = () => rail.classList.toggle('at-end', rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 1);
+  rail.addEventListener('scroll', railEnd, { passive: true });
+  requestAnimationFrame(railEnd);
+  q.append(rail);
   left.append(box, q);
 
-  /* Featured connections: counts come from src/topConnections.json (built by scripts/build-top-connections.mjs). */
+  /* Featured connections: names now, counts once src/topConnections.json has loaded (the same counting function,
+     pairSummary in src/pairings.js, as the table below and the profile drawer). */
   const feat = el('section', 'feat');
   feat.setAttribute('aria-labelledby', 'feat-h');
   const fh = el('h2', 'feat-h', 'Featured connections');
   fh.id = 'feat-h';
-  feat.append(fh);
-  CONNECTIONS.featured.forEach((p) => {
+  /* The table's row anatomy without the rank: pair cell, then the count on the right (the button opens the pair
+     drawer; the names stay profile links). Column labels as in the table, so the number is never unlabelled. */
+  const fcols = el('div', 'feat-row feat-cols');
+  fcols.setAttribute('aria-hidden', 'true');
+  fcols.append(el('div', null, 'Pair'), el('div', 'tc-nh', 'Projects'));
+  feat.append(fh, fcols);
+  let featItems = [];
+  const featRows = FEATURED.map((f, i) => {
     const r = el('div', 'feat-row');
-    const top = el('div', 'feat-top');
-    top.append(el('div', 'feat-n', pad2(p.count)), pairName(p.a, p.b, 'feat-pair'));
-    const note = el('div', 'feat-note', 'Projects together' + (p.roles.length ? ' · ' + p.roles.join(' + ') : ''));
-    r.append(top, note);
+    const n = el('span', 'tc-n pc-cap skel', '00');
+    const btn = countButton('pc tc-pc', [n]);
+    btn.disabled = true; // until the counts are in
+    btn.onclick = () => openPair(featItems, i, btn);
+    r.append(pairName(f.a, f.b, 'feat-pair'), btn);
     feat.append(r);
+    return { f, n, btn };
   });
   row.append(left, feat);
   main.append(head, row);
 
-  /* Top connections: precomputed pairs (scripts/build-top-connections.mjs), re-ranked here for the chosen window.
-     Windows with fewer than minRows qualifying pairs get no button. The choice lives in the hash (#/?decade=1990s). */
+  /* Top connections: precomputed pairs (scripts/build-top-connections.mjs), ranked here by src/pairings.js for the
+     chosen pairing and era; no TMDB calls. The filter is one sentence with two native selects:
+     "Most projects together between [pairing] [era]". Both live in the hash (#/?decade=1990s&pairing=actor-actor;
+     defaults omitted); a choice pushes a history entry, and back/forward restore it (homeSync). 10 rows, then up to
+     20 with Show more. The data is a separate chunk, loaded with import() when the homepage mounts. */
   const topBand = el('section', 'band topc');
   topBand.setAttribute('aria-labelledby', 'topc-h');
   const th = el('div', 'topc-head');
   const h = el('h2', null, 'Top connections');
   h.id = 'topc-h';
-  const caption = el('div', 'topc-note');
-  th.append(h, caption);
-  const wins = connectionWindows(new Date().getFullYear()).filter((w) => w.id === 'all' || (CONNECTIONS.windows[w.id] || 0) >= CONNECTIONS.method.minRows);
-  let current = wins.find((w) => w.id === params.get('decade')) || wins[0];
+  /* The results count is announced to screen readers only (the visible "Top 10 of N pairs" line was removed). */
+  const status = el('div', 'sr-only');
+  status.setAttribute('aria-live', 'polite');
+  th.append(h, status);
 
-  const seg = el('div', 'seg decades');
-  seg.setAttribute('role', 'radiogroup');
-  seg.setAttribute('aria-label', 'Time window');
-  const radios = wins.map((w) => {
-    const b = el('button', 'lab', w.label);
-    b.type = 'button';
-    b.setAttribute('role', 'radio');
-    b.onclick = () => choose(w, false);
-    seg.append(b);
-    return b;
-  });
-  /* Arrow keys move the choice (radiogroup); Home/End jump to the ends. */
-  seg.onkeydown = (e) => {
-    const i = wins.indexOf(current);
-    const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: wins.length - 1 }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    choose(wins[(to + wins.length) % wins.length], true);
+  const eras = connectionWindows(new Date().getFullYear());
+  let wins = eras; // narrowed to eras with at least minRows pairs once the data is in
+  let sel = parseTopParams(params, eras.map((w) => w.id));
+  let shown = 10;
+  let tableItems = []; // the rows shown, as pair-drawer items (set by render)
+  let data = null;
+
+  /* The sentence. Each select is a token: primary text, purple underline, a muted ▾, sized to its selected text. */
+  const sentenceBox = el('div', 'topc-filter');
+  const p = el('p', 'topc-sentence');
+  const token = (label, options, onPick) => {
+    const wrap = el('span', 'tok');
+    const s = el('select');
+    s.setAttribute('aria-label', label);
+    options.forEach(([value, text]) => {
+      const o = el('option', null, text);
+      o.value = value;
+      s.append(o);
+    });
+    s.onchange = () => onPick(s.value);
+    s.setAttribute('aria-describedby', 'topc-lead');
+    /* Desktop (fine pointer): a trigger + menu that reads and writes this select (src/menu.js). Touch: the select. */
+    const m = attachMenu(s, 'topc-lead');
+    wrap.append(s, chevron(), m.button);
+    return { wrap, s, sync: m.sync };
+  };
+  const pairTok = token('Pairing', PAIRINGS.map((x) => [x.id, x.phrase]), (v) => pick({ ...sel, pairing: v }));
+  const eraTok = token('Era', eras.map((w) => [w.id, w.phrase]), (v) => pick({ ...sel, decade: v }));
+  const lead = el('span', 'topc-lead', 'Most projects together between');
+  lead.id = 'topc-lead';
+  /* "of" / "in the": static muted words, kept on one line with the era select (nowrap + a no-break space). */
+  const connector = el('span', 'topc-conn');
+  const eraGroup = el('span', 'topc-era');
+  eraGroup.append(connector, '\u00a0', eraTok.wrap);
+  p.append(lead, ' ', pairTok.wrap, ' ', eraGroup);
+  sentenceBox.append(p);
+  /* field-sizing: content sizes a select to its text where supported; elsewhere, measure the selected text. */
+  const fits = CSS.supports('field-sizing', 'content');
+  const sizeTok = (t) => {
+    if (fits) return;
+    const m = el('span', 'tok-measure', t.s.options[t.s.selectedIndex]?.text || '');
+    t.wrap.append(m);
+    t.s.style.width = Math.ceil(m.getBoundingClientRect().width) + 'px';
+    m.remove();
   };
 
   const table = el('div', 'topc-table');
@@ -340,24 +505,86 @@ function landing(params = new URLSearchParams()) {
   table.setAttribute('aria-labelledby', 'topc-h');
   const hr = el('div', 'topc-row topc-cols');
   hr.setAttribute('role', 'row');
-  ['Rank', 'Pair', 'Roles', 'Projects', 'Years'].forEach((t) => {
-    const c = el('div', null, t);
+  /* Projects sits right after the pair (it was after Roles); the rank column is headed "#". */
+  [['#', 'tc-rank'], ['Pair', 'tc-pair-h'], ['Projects', 'tc-nh'], ['Roles', 'tc-roles'], ['Years', 'tc-yrs']].forEach(([t, cls]) => {
+    const c = el('div', cls, t);
     c.setAttribute('role', 'columnheader');
     hr.append(c);
   });
   const rowsBox = el('div', 'topc-rows');
   table.append(hr, rowsBox);
 
-  function renderRows(animate) {
-    const ranked = rankWindow(CONNECTIONS.pairs, current, { limit: 8 });
-    const rows = ranked.map((t) => {
+  /* Show 10 more (up to 20), then Show less. Changing either select resets to 10. */
+  const moreRow = el('div', 'topc-more');
+  const moreBtn = el('button', 'kc lab topc-more-b');
+  moreBtn.type = 'button';
+  moreBtn.onclick = () => {
+    shown = shown > 10 ? 10 : 20;
+    render(false);
+  };
+  moreRow.append(moreBtn);
+  moreRow.hidden = true;
+  const src = el('div', 'topc-src');
+
+  /* Loading: ten skeleton rows at the real row height, so nothing moves when the data lands. */
+  const skeleton = () => {
+    rowsBox.replaceChildren(...Array.from({ length: 10 }, () => {
+      const r = el('div', 'topc-row skel-row');
+      r.setAttribute('aria-hidden', 'true');
+      ['tc-rank', 'tc-pair', 'tc-nc', 'tc-roles', 'tc-yrs'].forEach((c) => r.append(el('div', c, el('i', 'skel-bar'))));
+      return r;
+    }));
+    status.textContent = 'Loading…';
+  };
+  const failed = () => {
+    const line = el('div', 'topc-empty');
+    const retry = el('button', 'mc-link topc-retry', 'Retry');
+    retry.type = 'button';
+    retry.onclick = load;
+    line.append('Top connections could not be loaded. ', retry);
+    rowsBox.replaceChildren(line);
+    status.textContent = '';
+    featRows.forEach((r) => {
+      r.n.classList.remove('skel');
+      r.n.textContent = '–';
+    });
+  };
+
+  const rankedFor = (w, prId, limit = Infinity) => rankPairs(data.pairs, w, prId, { limit });
+  function render(animate) {
+    pairTok.s.value = sel.pairing;
+    eraTok.s.value = sel.decade;
+    connector.textContent = connectorFor(sel.decade);
+    pairTok.sync();
+    eraTok.sync();
+    sizeTok(pairTok);
+    sizeTok(eraTok);
+    if (!data) return;
+    const win = wins.find((w) => w.id === sel.decade) || wins[0];
+    /* a pairing with no pairs in this era can't be picked */
+    [...pairTok.s.options].forEach((o) => (o.disabled = !rankedFor(win, o.value, 1).length));
+    const all = rankedFor(win, sel.pairing, 20);
+    const total = data.counts[sel.pairing]?.[win.id] ?? all.length;
+    const ranked = all.slice(0, shown);
+    /* the pair drawer's stepper walks exactly the rows shown, in this order */
+    const win0 = wins.find((w) => w.id === sel.decade) || wins[0];
+    const pr0 = PAIRINGS.find((x) => x.id === sel.pairing) || PAIRINGS[0];
+    tableItems = ranked.map((t) => ({ a: t.a, b: t.b, count: t.projects, roles: t.roles, era: win0, pairing: pr0.id, scope: (win0.id === 'all' ? 'All time' : win0.label) + ' · ' + pr0.scope }));
+    const countCell = (t, i) => {
+      const b = countButton('pc tc-pc', [el('span', 'tc-n pc-cap', pad2(t.projects))]);
+      b.dataset.pk = pairKey(tableItems[i]);
+      b.setAttribute('aria-label', t.projects + ' projects together, ' + t.a.name + ' and ' + t.b.name + ': show the list');
+      b.onclick = () => openPair(tableItems, i, b);
+      return b;
+    };
+    const rows = ranked.map((t, i) => {
       const r = el('div', 'topc-row');
       r.setAttribute('role', 'row');
       [
-        el('div', 'tc-rank', pad2(t.rank)),
+        el('div', 'tc-rank', String(t.rank)),
         pairName(t.a, t.b, 'tc-pair'),
+        countCell(t, i),
         el('div', 'tc-roles', t.roles.join(' + ')),
-        el('div', 'tc-n', pad2(t.projects)),
         el('div', 'tc-yrs', years(t.first, t.last)),
       ].forEach((c) => {
         c.setAttribute('role', 'cell');
@@ -365,31 +592,201 @@ function landing(params = new URLSearchParams()) {
       });
       return r;
     });
-    if (!rows.length) rows.push(el('div', 'topc-empty', 'Not enough pairs in this window'));
+    if (!rows.length) rows.push(el('div', 'topc-empty', 'No pairs yet for this combination.'));
     rowsBox.replaceChildren(...rows);
+    moreRow.hidden = all.length <= 10;
+    moreBtn.textContent = shown > 10 ? 'Show less' : 'Show ' + Math.min(10, all.length - 10) + ' more';
+    status.textContent = total ? 'Top ' + ranked.length + ' of ' + total.toLocaleString('en-US') + ' pairs' : 'No pairs';
     if (animate) {
       rowsBox.classList.remove('swap');
       void rowsBox.offsetWidth; // restart the crossfade
       rowsBox.classList.add('swap');
     }
   }
-  function choose(w, focus) {
-    const changed = w !== current;
-    current = w;
-    radios.forEach((b, i) => {
-      const on = wins[i] === w;
-      b.setAttribute('aria-checked', String(on));
-      b.setAttribute('aria-pressed', String(on)); // shares the Order toggle's styling
-      b.tabIndex = on ? 0 : -1;
-    });
-    if (focus) radios[wins.indexOf(w)].focus();
-    caption.textContent = w.caption;
-    history.replaceState(null, '', w.id === 'all' ? '#/' : '#/?decade=' + w.id);
-    renderRows(changed);
+  /* A choice from the selects: new history entry, rows back to 10. An era that empties the pairing falls back. */
+  function pick(next) {
+    closePair(false);
+    const hasPairs = (s) => !data || rankedFor(wins.find((w) => w.id === s.decade) || wins[0], s.pairing, 1).length > 0;
+    let hash;
+    ({ sel, hash } = applyChoice(next, hasPairs));
+    shown = 10;
+    if (location.hash !== hash && !(hash === '#/' && !location.hash)) history.pushState(null, '', hash);
+    lastHash = location.hash;
+    render(true);
+  }
+  /* Back/forward within the homepage: restore both selects without rebuilding the page. */
+  homeSync = (q) => {
+    const next = parseTopParams(q, wins.map((w) => w.id));
+    if (next.decade === sel.decade && next.pairing === sel.pairing) return;
+    closePair(false);
+    sel = next;
+    shown = 10;
+    render(true);
+  };
+
+  const mine = state.token; // landing() bumped it; a newer page makes this one stale
+  function load() {
+    skeleton();
+    import('./topConnections.json')
+      .then((m) => {
+        if (mine !== state.token) return; // left the homepage meanwhile
+        data = m.default;
+        wins = eras.filter((w) => w.id === 'all' || (data.counts.all[w.id] || 0) >= data.method.minRows);
+        [...eraTok.s.options].forEach((o) => !wins.some((w) => w.id === o.value) && o.remove());
+        if (!wins.some((w) => w.id === sel.decade)) sel = { ...sel, decade: 'all' };
+        featItems = featRows.map(({ f, n, btn }) => {
+          const pair = data.pairs.find((x) => x.a.id === Math.min(f.a.id, f.b.id) && x.b.id === Math.max(f.a.id, f.b.id));
+          const s = pair && pairSummary(pair, ALL_TIME, 'all');
+          const count = s ? s.projects : 0;
+          const roles = s ? (s.a.id === f.a.id ? s.roles : [...s.roles].reverse()) : [];
+          n.classList.remove('skel');
+          n.textContent = pad2(count);
+          const a = { ...f.a, g: (s && (s.a.id === f.a.id ? s.a : s.b).g) || 0 };
+          const b = { ...f.b, g: (s && (s.a.id === f.b.id ? s.a : s.b).g) || 0 };
+          const item = { a, b, count, roles, era: ALL_TIME, pairing: 'all', scope: 'all projects' };
+          btn.disabled = !count;
+          btn.dataset.pk = pairKey(item);
+          btn.setAttribute('aria-label', count + ' projects together, ' + f.a.name + ' and ' + f.b.name + ': show the list');
+          return item;
+        });
+        src.textContent = 'Counted from TMDB credits on ' + data.generatedAt + ': films with ' + data.method.minVotes + '+ votes, no documentaries, no shorts under ' + data.method.minRuntime + ' minutes. Two people count a project when both are credited on it as cast (any billing) or as director, writer, cinematographer, composer or editor; Self, archive footage and uncredited roles never count. Sequels count separately. A pair needs at least one of ' + data.method.seeds + ' seed names. Ties go to the pair with more distinct projects (franchises count once), then the most recent.';
+        render(false);
+      })
+      .catch(failed);
   }
 
-  topBand.append(th, seg, table, el('div', 'topc-src', 'Counted from TMDB credits on ' + CONNECTIONS.generatedAt + ': a director plus an actor, composer, editor, cinematographer or writer on the same film; distinct films with ' + CONNECTIONS.method.minVotes + '+ votes. Ties go to the pair with more distinct projects (franchises count once), then the most recent.'));
-  choose(current, false);
+  /* ---------- pair drawer: the profile's shared-projects drawer in pair mode (renderPairDrawer in grid.js) ----------
+     A count button opens it with the projects behind that number (same era and pairing, same classification as
+     the build script: sharedProjects in data.js). ‹ › walk the rows shown (table or Featured), in that order.
+     Slide, Esc, focus to × and back, as on profiles; a click outside closes it too. */
+  const drawer = el('aside', 'drawer');
+  drawer.hidden = true;
+  drawer.setAttribute('role', 'region');
+  frame.append(drawer);
+  let dOpen = null; // { items, i, origin }
+  const lists = new Map(); // pair + era + pairing -> { list, people } | { error }
+  const listKey = (it) => pairKey(it) + '|' + it.era.id + '|' + it.pairing;
+  function loadItem(it) {
+    const k = listKey(it);
+    if (lists.has(k)) return;
+    lists.set(k, null);
+    sharedProjects(it.a.id, it.b.id, data.method.minVotes)
+      .then((res) => {
+        const list = res.films.filter((f) => countsFor(f.bits, it.pairing) && f.year >= it.era.from && f.year <= it.era.to);
+        if (list.length !== it.count && import.meta.env.DEV) {
+          console.warn('[pair drawer] ' + it.a.name + ' × ' + it.b.name + ': the table says ' + it.count + ', TMDB now lists ' + list.length + ' (' + it.scope + '); showing the actual list', list.map((f) => f.year + ' ' + f.title));
+        }
+        lists.set(k, { list, people: res.people });
+      })
+      .catch((e) => lists.set(k, { error: e }))
+      .finally(() => dOpen && listKey(dOpen.items[dOpen.i]) === k && renderPair());
+  }
+  function placePair() {
+    if (drawer.hidden) return;
+    if (mobilePlace(drawer)) return sheetMode(drawer, true, () => closePair(true));
+    sheetMode(drawer, false);
+    const f = frame.getBoundingClientRect();
+    const inner = f.left + 1;
+    const right = f.right - 1;
+    /* Anchor: the Featured divider when it is a vertical line, else the 880 / 660 / 220 grid lines (as on profiles). */
+    const featLine = getComputedStyle(feat).borderLeftWidth !== '0px' ? feat.getBoundingClientRect().left - inner + 1 : null;
+    const line = [featLine, 880, 660, 220].filter((x) => x !== null).find((x) => right - (inner + x - 1) >= 320) ?? 220;
+    const left = inner + line - 1;
+    drawer.style.left = left + 'px';
+    drawer.style.width = right - left + 'px';
+    drawer.style.setProperty('--dr-head', nav.getBoundingClientRect().bottom + scrollY + 'px');
+  }
+  const onResize = () => (mine !== state.token ? removeEventListener('resize', onResize) : placePair());
+  addEventListener('resize', onResize);
+  function renderPair() {
+    /* the drawer is rebuilt (list loaded, pair switched): keep focus on the same control */
+    const f = document.activeElement;
+    const keep = f && drawer.contains(f) ? ['dr-x', 'dr-prev', 'dr-next', 'dr-retry'].find((c) => f.classList.contains(c)) || 'dr-x' : null;
+    drawRender();
+    if (keep) (drawer.querySelector('.' + keep) || drawer.querySelector('.dr-x')).focus({ preventScroll: true });
+  }
+  function drawRender() {
+    const it = dOpen.items[dOpen.i];
+    const c = lists.get(listKey(it));
+    const ok = c && c.list;
+    /* roles beneath each name: every role they hold on the listed projects, else the table's */
+    const person = (p, fallback) => {
+      const info = (ok && c.people[p.id]) || {};
+      const kinds = ok ? [...new Set(c.list.flatMap((f) => f.kinds[p.id] || []))] : [];
+      const g = info.gender || p.g || 0;
+      return { id: p.id, name: p.name, photo: info.photo || null, roles: kinds.length ? kinds.map((k) => (k === 'Actor' && g === 1 ? 'Actress' : k)) : [fallback].filter(Boolean) };
+    };
+    renderPairDrawer(drawer, { a: person(it.a, it.roles[0]), b: person(it.b, it.roles[1]), count: it.count, scope: it.scope }, c ? (c.error ? { error: true } : c.list) : null, {
+      onClose: () => closePair(true),
+      step: dOpen.items.length > 1 ? stepPair : null,
+      rank: dOpen.i + 1,
+      total: dOpen.items.length,
+      href: (id) => '#/p/' + id,
+      onRetry: () => {
+        lists.delete(listKey(it));
+        loadItem(it);
+        renderPair();
+      },
+    });
+  }
+  function openPair(items, i, origin) {
+    const same = dOpen && listKey(dOpen.items[dOpen.i]) === listKey(items[i]);
+    if (same) return closePair(true);
+    const wasOpen = !!dOpen;
+    dOpen = { items, i, origin };
+    loadItem(items[i]);
+    renderPair();
+    if (!wasOpen) {
+      clearTimeout(drawer._t);
+      drawer.hidden = false;
+      placePair();
+      drawer.getBoundingClientRect(); // commit the off-screen start so the slide runs
+      drawer.classList.add('open');
+      document.addEventListener('mousedown', outsidePair, true);
+      onEsc = () => closePair(true);
+    }
+    drawer.querySelector('.dr-x').focus({ preventScroll: true });
+  }
+  function stepPair(d) {
+    const n = dOpen.items.length;
+    dOpen.i = (dOpen.i + d + n) % n;
+    loadItem(dOpen.items[dOpen.i]);
+    renderPair();
+  }
+  function closePair(refocus) {
+    if (!dOpen) return;
+    const last = dOpen.items[dOpen.i];
+    const origin = dOpen.origin;
+    dOpen = null;
+    onEsc = null;
+    sheetMode(drawer, false);
+    document.removeEventListener('mousedown', outsidePair, true);
+    drawer.classList.remove('open');
+    const done = () => {
+      if (dOpen) return;
+      drawer.hidden = true;
+      delete drawer.dataset.pid;
+    };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) done();
+    else drawer._t = setTimeout(done, 260); // the 240ms slide, plus a frame
+    if (!refocus) return;
+    /* back to the count of the pair last shown, if it is on screen; else the one that opened the drawer */
+    const scope = (origin && origin.closest('.topc-rows, .feat')) || document;
+    const t = scope.querySelector('.pc[data-pk="' + pairKey(last) + '"]') || origin;
+    if (t && t.isConnected) t.focus({ preventScroll: true });
+  }
+  function outsidePair(e) {
+    if (drawer.contains(e.target) || e.target.closest('.pc')) return; // a count button switches or toggles itself
+    const origin = dOpen.origin;
+    closePair(false);
+    setTimeout(() => {
+      if (!document.activeElement || document.activeElement === document.body) origin.focus({ preventScroll: true });
+    }, 0);
+  }
+
+  topBand.append(th, sentenceBox, table, moreRow, src);
+  render(false);
+  load();
 
   const jump = (target) => (e) => {
     e.preventDefault();
@@ -401,7 +798,7 @@ function landing(params = new URLSearchParams()) {
   const { top, bottom } = splitFrame(frame);
   top.append(nav, main);
   bottom.append(topBand, footer());
-  input.focus();
+  if (!mobile.matches) input.focus(); // phones would open the keyboard over the page
 }
 
 /* ---------- profile ---------- */
@@ -414,19 +811,16 @@ async function profilePage(id) {
   const home = el('a', 'logo'); // icon cell + wordmark: one link home
   home.href = '#/';
   home.append(logoCell(), el('span', 'logo-word', APP_NAME));
-  home.onclick = () => (state.trail = []);
   const { box } = searchBox('nav');
   nav.append(home, box);
 
-  const crumbs = el('nav', 'band crumbs');
-  crumbs.setAttribute('aria-label', 'Trail');
   const main = el('main', 'pmain');
-  /* Two panels with a clean break: the hero panel (nav, trail, hero) closes with the hero's rule, the timeline panel
+  /* Two panels with a clean break: the hero panel (nav, hero) closes with the hero's rule, the timeline panel
      opens with its own top rule, and between them (.pgap) there is only page background. Each panel draws its own
      frame lines, so they end and start at those rules. Until the profile loads, the break is hidden and the panels
      meet, so the frame lines run through. */
   const { top, gap, bottom } = splitFrame(frame);
-  top.append(nav, crumbs, main); // after the demo banner, if any
+  top.append(nav, main); // after the demo banner, if any
   gap.hidden = true;
   bottom.append(footer());
 
@@ -460,34 +854,12 @@ async function profilePage(id) {
 
   document.title = profile.name + ' | ' + APP_NAME;
 
-  // trail handling
-  const at = state.trail.findIndex((t) => String(t.id) === String(profile.id));
-  if (at >= 0) state.trail = state.trail.slice(0, at + 1);
-  else state.trail.push({ id: profile.id, name: profile.name });
-
-  const homeCrumb = el('a', 'mc-link', 'Home');
-  homeCrumb.href = '#/';
-  homeCrumb.onclick = () => (state.trail = []);
-  crumbs.replaceChildren(homeCrumb);
-  state.trail.forEach((t, i) => {
-    crumbs.append(el('span', 'cs', '/'));
-    if (i === state.trail.length - 1) {
-      const cur = el('span', 'cur', t.name);
-      cur.setAttribute('aria-current', 'page');
-      crumbs.append(cur);
-    } else {
-      const a = el('a', 'mc-link', t.name);
-      a.href = href(t.id);
-      crumbs.append(a);
-    }
-  });
-
   main.replaceChildren();
   const strip = stripFrame();
 
   const tlHead = el('div', 'band tlh');
   const range = el('span', 'tlr');
-  tlHead.append(el('h2', 'lab', 'Career timeline'), range);
+  tlHead.append(el('h2', 'sec-h', 'Career timeline'), range);
 
   const key = el('div', 'band key');
 
@@ -527,6 +899,8 @@ async function profilePage(id) {
      bottom line meets the nav band's bottom line. */
   function placeDrawer() {
     if (drawer.hidden) return; // geometry only matters while mounted
+    if (mobilePlace(drawer)) return sheetMode(drawer, !!pin, () => closePin());
+    sheetMode(drawer, false);
     const f = frame.getBoundingClientRect();
     const inner = f.left + 1;
     const right = f.right - 1;
@@ -572,6 +946,7 @@ async function profilePage(id) {
     drawer.classList.add('open');
   }
   function hideDrawer() {
+    sheetMode(drawer, false);
     if (drawer.hidden) return;
     drawer.classList.remove('open');
     const done = () => {
@@ -614,23 +989,45 @@ async function profilePage(id) {
     });
   }
   render();
-  window.onresize = () => render();
+  /* Re-draw on width changes only: on phones the URL bar showing or hiding changes the height on every scroll. */
+  let lastW = innerWidth;
+  window.onresize = () => {
+    if (innerWidth === lastW) return;
+    lastW = innerWidth;
+    render();
+  };
+  /* Crossing the mobile breakpoint swaps the timeline between the grid and the vertical list. */
+  const onMode = () => {
+    if (my !== state.token) return mobile.removeEventListener('change', onMode);
+    if (pin) placeDrawer();
+    render();
+  };
+  mobile.addEventListener('change', onMode);
+  /* Mobile: the list scrolls with the page, so the overview's frame follows the window. */
+  window.onscroll = () => mobile.matches && view && view.updVp();
 }
 
 /* ---------- router ---------- */
 function route() {
+  if (location.hash === lastHash) return; // a hashchange and a popstate for the same step
+  lastHash = location.hash;
+  closeAllMenus();
   const m = location.hash.match(/^#\/p\/([^?]+)(?:\?(.*))?$/);
+  const q = location.hash.match(/^#?\/?\?(.*)$/);
+  /* Back/forward between Top connections choices: the homepage stays; only the selects and rows change. */
+  if (!m && homeSync) return homeSync(new URLSearchParams(q ? q[1] : ''));
+  homeSync = null;
   onEsc = null;
   window.onscroll = null;
+  resetSheets();
   if (m) {
     state.order = new URLSearchParams(m[2] || '').get('order') === 'pop' ? 'pop' : 'chrono';
     profilePage(decodeURIComponent(m[1]));
   }
   else {
-    state.trail = [];
-    const q = location.hash.match(/^#\/?\?(.*)$/);
     landing(new URLSearchParams(q ? q[1] : ''));
   }
 }
 window.addEventListener('hashchange', route);
+window.addEventListener('popstate', route);
 route();
