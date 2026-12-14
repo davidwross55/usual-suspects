@@ -24,6 +24,10 @@
   --lab: var(--unit);
 
   --pin-bg: rgba(143, 136, 234, .08);
+
+  /* Heading / Section (Figma "Heading / Section"): "Top collaborators", "Career timeline" */
+  --heading-section: 600 22px/1.2 var(--sans);
+  --heading-section-tracking: -.02em;
 }
 /* League Gothic label style: eyebrows, lane headings, stat labels, role labels, key chips, section labels. Never body text. */
 .lab { font-family: var(--label); font-size: 16px; font-weight: 400; letter-spacing: .09em; line-height: 1.1; text-transform: uppercase; }
@@ -96,26 +100,32 @@ button { font: inherit; color: inherit; cursor: pointer; }
   max-width: 640px; font-size: 24px; font-weight: 400; line-height: 36px; letter-spacing: -.01em; color: var(--muted-up);
 }
 .home-title.stack + .home-tag { margin-top: var(--row); } /* fitName sizes the stack inline, so --ts doesn't apply */
-.home-row { flex: 1; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(340px, 1fr); }
+.home-row { flex: 1; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(400px, 1fr); }
 .home-search { min-width: 0; padding: 48px 0; }
 .home-search .sb-big .sf { padding-left: 32px; padding-right: 32px; } /* the field's rule runs from the frame to the divider */
 .feat { min-width: 0; border-left: 1px solid var(--line); }
 /* 50px header, as the profile's "Closest collaborators" */
 .feat-h { margin: 0; height: 50px; display: flex; align-items: center; padding: 0 32px; border-bottom: 1px solid var(--line); font: 400 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.feat-row { display: grid; grid-template-columns: 32px 56px 16px minmax(0, 1fr) 32px; grid-template-rows: 22px auto 22px; border-bottom: 1px solid var(--line); }
+/* Featured rows: the table's row anatomy without the rank (pair cell | count on the right) */
+.feat-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; align-items: center; min-height: 88px; padding: 20px 32px; border-bottom: 1px solid var(--line); }
+.feat-row.feat-cols { min-height: 0; padding: 12px 32px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
 .feat-row:last-child { border-bottom: 0; } /* the band's rule closes the list when Featured is the taller column */
 /* Narrow: Featured goes under the search; the divider becomes a full-width rule. */
-@media (max-width: 1000px) {
+/* 1100, not 1000: below it the wider Featured column would leave the 72px "Search a name" too little room. */
+@media (max-width: 1100px) {
   .home-row { grid-template-columns: minmax(0, 1fr); }
   .feat { border-left: 0; border-top: 1px solid var(--line); }
 }
-/* The count and its caption are one button laid over the whole row (subgrid, so they keep their places); the two
-   names sit on top of it as their own profile links. */
-.feat-pc { grid-column: 1 / -1; grid-row: 1 / -1; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; }
-.feat-pc .feat-n { grid-column: 2; grid-row: 2; align-self: start; }
-.feat-pair { grid-column: 4; grid-row: 2; position: relative; z-index: 1; margin-top: 6px; }
-.feat-n { min-width: 56px; font: 34px/1 var(--mono); letter-spacing: -.04em; color: var(--film); font-variant-numeric: tabular-nums; }
-.feat-pair { font-size: 22px; font-weight: 500; letter-spacing: -.025em; line-height: 1.1; }
+/* The pair cell (Featured and Top connections): two overlapping headshots, 12px, then "A ×" over "B". A long name
+   wraps inside its own line; the type never shrinks to fit. */
+.pair { --face: 40px; display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 22px; font-weight: 500; letter-spacing: -.025em; line-height: 1.15; }
+.pair-faces { display: flex; flex: none; }
+.pf { display: block; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
+.pf .av { width: var(--face); height: var(--face); font-size: calc(var(--face) * .3); }
+.pf + .pf { margin-left: calc(var(--face) * -.25); }
+.pair-names { min-width: 0; }
+.pn { display: block; }
+.nw { white-space: nowrap; }
 .x { color: var(--film); }
 /* Count buttons (Featured and the Top connections table): the number alone opens the pair drawer. Hover (only where
    hover exists) and focus-visible follow the link rule: the drawn underline under the number; focus-visible also
@@ -128,23 +138,23 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .pc:focus { outline: none; }
 .pc:focus-visible { outline: 2px solid var(--film); outline-offset: 2px; }
-.feat-pc:focus-visible { outline-offset: -3px; }
 .pc:focus-visible .pc-cap { color: var(--film); background-size: 100% 1px; background-position: 0% 100%; }
 @media (hover: hover) {
   .pc:not(:disabled):hover .pc-cap { color: var(--film); background-size: 100% 1px; background-position: 0% 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .pc-cap { transition: none; } }
-.tc-pc { justify-self: start; padding: 4px 6px; margin-left: -6px; } /* the ring hugs the number */
+/* The count: right-aligned, a 44px target; the ring hugs the number */
+.tc-pc { display: inline-flex; align-items: center; justify-content: flex-end; justify-self: end; min-width: 44px; min-height: 44px; padding: 0 6px; margin-right: -6px; }
+.tc-nh, .tc-nc { justify-self: end; text-align: right; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 /* square outlined profile links: "Name →" */
 
 /* Top connections band */
 .topc { padding: 0 0 8px; } /* no side padding: every rule in the band meets the frame */
-.topc-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; padding: 20px 32px; border-bottom: 1px solid var(--line); }
+.topc-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; padding: 20px 32px 0; }
 .topc-head h2 { margin: 0; font-size: 40px; font-weight: 600; letter-spacing: -.04em; }
-.topc-note { font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 /* Filter rows (ERA, PAIRING): a small mono eyebrow, then the control. Each row is ruled, frame to frame. */
-.topc-filter { padding: 20px 32px; border-bottom: 1px solid var(--line); }
+.topc-filter { padding: 12px 32px 20px; border-bottom: 1px solid var(--line); }
 /* The filter sentence: "Most projects together between [pairing ▾] [era ▾]". Static words muted, the two native
    selects are tokens (primary text, 2px purple underline, a muted ▾). Wraps like text; tokens never split. */
 .topc-sentence { margin: 0; font-size: clamp(18px, 1.2vw + 11px, 28px); font-weight: 500; letter-spacing: -.02em; line-height: 1.6; color: var(--muted); }
@@ -205,37 +215,40 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .kc.topc-more-b { --type: var(--film); color: var(--text); }
 .topc-table { overflow-x: auto; }
 /* rows crossfade on a filter change */
-.topc-rows { min-height: calc(10 * 73px); } /* 10 rows' worth, so switching filters never jumps */
+.topc-rows { min-height: calc(10 * 89px); } /* 10 rows' worth, so switching filters never jumps */
 .topc-rows.swap { animation: dr-swap 150ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .topc-rows.swap { animation: none; } }
 .topc-retry { padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; background: none; border: 0; cursor: pointer; }
 .topc-empty { padding: 28px 32px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
-.topc-row { display: grid; grid-template-columns: 80px minmax(260px, 1fr) 190px 130px 150px; align-items: center; min-height: 72px; padding: 0 32px; border-bottom: 1px solid var(--line); }
+/* rank | pair | projects | roles | years: Projects sits next to the pair */
+.topc-row { display: grid; grid-template-columns: 80px minmax(260px, 1fr) 130px 190px 150px; align-items: center; min-height: 88px; padding: 20px 32px; border-bottom: 1px solid var(--line); }
 .topc-cols { min-height: 0; padding: 12px 32px; font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
-.tc-rank { font: 12px/1 var(--mono); color: var(--dim); }
-.tc-pair { font-size: 24px; font-weight: 500; letter-spacing: -.025em; line-height: 1.15; padding: 10px 16px 10px 0; }
+.tc-rank { font: 12px/1 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums; }
+.tc-pair { padding-right: 16px; }
+.topc-row .tc-roles { padding-left: 32px; }
+.topc-row.topc-cols > * { font: inherit; letter-spacing: inherit; color: inherit; } /* header cells share the row classes, not their type */
 .tc-roles { font: 10px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .tc-n { font: 28px/1 var(--mono); letter-spacing: -.04em; color: var(--film); font-variant-numeric: tabular-nums; }
 .tc-yrs { font: 12px/1 var(--mono); color: var(--muted); }
 /* Narrow: tighter columns so the table fits the frame instead of scrolling sideways */
 @media (max-width: 1000px) {
-  .topc-row { grid-template-columns: 56px minmax(0, 1fr) 120px 80px 100px; }
-  .tc-pair { font-size: 20px; }
-  .tc-roles { padding-right: 12px; }
+  .topc-row { grid-template-columns: 56px minmax(0, 1fr) 80px 120px 100px; }
+  .pair { font-size: 20px; }
+  .topc-row .tc-roles { padding-left: 16px; padding-right: 12px; }
 }
 /* Loading: static blocks in the real row grid, so nothing shifts when the data arrives. */
 .skel-bar { display: block; height: 12px; width: 60%; background: #17171c; }
 .tc-pair .skel-bar { height: 20px; width: 70%; }
-.tc-n .skel-bar { height: 24px; width: 40px; }
-.feat-n.skel { color: #1d1d23; }
+.tc-nc .skel-bar { height: 24px; width: 40px; }
+.tc-n.skel { color: #1d1d23; }
 /* Phones: rank | pair | projects; roles and years drop so the table never scrolls sideways. */
 @media (max-width: 640px) {
   .topc-head, .topc-filter, .topc-more, .topc-src, .topc-empty { padding-left: 20px; padding-right: 20px; }
-  .topc-row { grid-template-columns: 36px minmax(0, 1fr) 52px; padding: 0 20px; }
-  .topc-row > :nth-child(3), .topc-row > :nth-child(5) { display: none; }
-  .tc-pair { font-size: 18px; }
-  .tc-n { font-size: 22px; text-align: right; }
-  .topc-cols > :nth-child(4) { text-align: right; }
+  .topc-row { grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 16px; padding: 20px; }
+  .topc-cols { padding: 12px 20px; }
+  .topc-row .tc-roles, .topc-row .tc-yrs { display: none; }
+  .pair { font-size: 18px; }
+  .tc-n { font-size: 22px; }
 }
 .topc-src { padding: 16px 32px; font: 10px/1.6 var(--mono); letter-spacing: .06em; color: var(--dim); }
 .quick { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 24px; padding: 0 32px; font: 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
@@ -495,8 +508,8 @@ button.cct[aria-pressed='true'] { background: var(--pin-bg); outline: 1px solid 
 .ft-logo img { display: block; height: 12px; width: auto; }
 
 /* Section subhead (all breakpoints): "Top collaborators", "Career timeline". Distinct from the .lab eyebrow: Inter Tight
-   600, 22px / 1.2, -.02em, sentence case, --text (the .et error-title values; design-tokens.md has no heading token). */
-.sec-h { margin: 0; font: 600 22px/1.2 var(--sans); letter-spacing: -.02em; text-transform: none; color: var(--text); }
+   the --heading-section token (Inter Tight 600, 22px / 1.2, -.02em), sentence case, --text. */
+.sec-h { margin: 0; font: var(--heading-section); letter-spacing: var(--heading-section-tracking); text-transform: none; color: var(--text); }
 /* Top collaborators: a group (or the section) with nobody in it is not drawn. */
 .cc[hidden], .cc-col[hidden] { display: none; }
 /* Drawers: the person block (pair block) stays put; only the project list scrolls (all breakpoints). */
@@ -513,7 +526,7 @@ button.cct[aria-pressed='true'] { background: var(--pin-bg); outline: 1px solid 
  *   E. Drawers are bottom sheets over a dimmed, blurred page.
  * ========================================================================================================== */
 .qrail { display: contents; }
-.feat-faces, .sheet-grab, .sheet-scrim, .ovs { display: none; }
+.sheet-grab, .sheet-scrim, .ovs { display: none; }
 html.sheet-lock, html.sheet-lock body { overflow: hidden; overscroll-behavior: none; }
 
 @media (max-width: 768px) {
@@ -548,19 +561,12 @@ html.sheet-lock, html.sheet-lock body { overflow: hidden; overscroll-behavior: n
   .qrail.at-end { -webkit-mask-image: none; mask-image: none; }
   .qrail::-webkit-scrollbar { display: none; }
   .qb { display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap; }
-  /* pairs: "A ×" on one line, "B" on the next, never broken inside a name */
-  .pn { display: block; white-space: nowrap; }
   .feat-h { padding: 0 var(--gx); }
-  .feat-row { grid-template-columns: var(--gx) 56px 16px minmax(0, 1fr) var(--gx); }
-  .feat-faces { display: flex; margin: 0 0 10px; }
-  .feat-face { display: block; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
-  .feat-face + .feat-face { margin-left: -10px; }
+  .feat-row, .feat-row.feat-cols, .topc-cols { padding-left: var(--gx); padding-right: var(--gx); }
   .topc-head, .topc-more, .topc-src, .topc-empty, .topc-row { padding-left: var(--gx); padding-right: var(--gx); }
-  .topc-head { padding-top: 16px; padding-bottom: 16px; }
+  .topc-head { padding-top: 16px; }
   .topc-filter { padding: 8px var(--gx) 12px; }
   .topc-sentence { line-height: 1.45; }
-  .tc-pc { display: inline-flex; align-items: center; justify-content: flex-end; justify-self: end; min-width: 44px; min-height: 44px; margin: 0 -6px 0 0; }
-  .topc-cols > :nth-child(4) { text-align: right; }
   .kc.topc-more-b { min-height: 44px; }
 
   /* profile header: the logo cell (one link home) and the search; the wordmark gives way to the field */
@@ -676,3 +682,5 @@ html.sheet-lock, html.sheet-lock body { overflow: hidden; overscroll-behavior: n
 @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
   .sheet-scrim, .ovs, .ovs.on { transition: none; }
 }
+/* Small phones: smaller pair headshots */
+@media (max-width: 390px) { .pair { --face: 32px; } }

@@ -248,14 +248,69 @@ function countButton(cls, kids) {
   return b;
 }
 const pairKey = (it) => Math.min(it.a.id, it.b.id) + '-' + Math.max(it.a.id, it.b.id);
+/*
+ * Homepage pair headshots (Featured and Top connections): initials at once, the photo when it arrives. Lookups are
+ * the cached /person call (personPhoto), made only when the row nears the screen (IntersectionObserver), at most
+ * PHOTO_POOL at a time, and remembered for the session, so a filter change or Show more reuses them.
+ */
+const PHOTO_POOL = 4;
+const photos = new Map(); // person id -> Promise<profile_path | null>
+const photoQueue = [];
+let photoBusy = 0;
+function pumpPhotos() {
+  while (photoBusy < PHOTO_POOL && photoQueue.length) {
+    photoBusy++;
+    photoQueue.shift()();
+  }
+}
+function photoFor(id) {
+  if (!photos.has(id)) {
+    photos.set(id, new Promise((done) => {
+      photoQueue.push(() => personPhoto(id).then(done, () => done(null)).finally(() => {
+        photoBusy--;
+        pumpPhotos();
+      }));
+      pumpPhotos();
+    }));
+  }
+  return photos.get(id);
+}
+const faceSeen = new IntersectionObserver((entries) => {
+  entries.forEach((e) => {
+    if (!e.isIntersecting) return;
+    faceSeen.unobserve(e.target);
+    const { id, name } = e.target.dataset;
+    photoFor(+id).then((photo) => photo && e.target.isConnected && e.target.replaceChildren(headshot(name, photo)));
+  });
+}, { rootMargin: '300px 0px' });
+function pairFace(p) {
+  const slot = el('span', 'pf');
+  slot.dataset.id = p.id;
+  slot.dataset.name = p.name;
+  slot.append(headshot(p.name, null));
+  faceSeen.observe(slot);
+  return slot;
+}
+/* The pair cell, one anatomy for Featured and Top connections: two overlapping headshots, then the names stacked,
+   "A ×" over "B". A long name wraps within its own line (the × stays on A's last word). */
 function pairName(a, b, cls) {
-  const d = el('div', cls);
-  /* "A ×" and "B" are units: inline on desktop (same text as before), one unbroken line each on phones. */
+  const d = el('div', 'pair ' + cls);
+  const faces = el('span', 'pair-faces');
+  faces.setAttribute('aria-hidden', 'true');
+  faces.append(pairFace(a), pairFace(b));
+  const names = el('span', 'pair-names');
+  /* each word unbreakable (no break at a hyphen: "Yiu-Chung"), so a long name wraps only between words */
+  const link = (p) => {
+    const l = nameLink(p);
+    l.replaceChildren(...p.name.split(' ').flatMap((w, i) => (i ? [' ', el('span', 'nw', w)] : [el('span', 'nw', w)])));
+    return l;
+  };
   const first = el('span', 'pn');
-  first.append(nameLink(a), ' ', el('span', 'x', '×'));
+  first.append(link(a), '\u00a0', el('span', 'x', '×'));
   const second = el('span', 'pn');
-  second.append(nameLink(b));
-  d.append(first, ' ', second);
+  second.append(link(b));
+  names.append(first, ' ', second);
+  d.append(faces, names);
   return d;
 }
 
@@ -350,43 +405,23 @@ function landing(params = new URLSearchParams()) {
   feat.setAttribute('aria-labelledby', 'feat-h');
   const fh = el('h2', 'feat-h', 'Featured connections');
   fh.id = 'feat-h';
-  feat.append(fh);
-  /* Each row: the count + its caption are one button (opens the pair drawer); the two names stay profile links. */
+  /* The table's row anatomy without the rank: pair cell, then the count on the right (the button opens the pair
+     drawer; the names stay profile links). Column labels as in the table, so the number is never unlabelled. */
+  const fcols = el('div', 'feat-row feat-cols');
+  fcols.setAttribute('aria-hidden', 'true');
+  fcols.append(el('div', null, 'Pair'), el('div', 'tc-nh', 'Projects'));
+  feat.append(fh, fcols);
   let featItems = [];
   const featRows = FEATURED.map((f, i) => {
     const r = el('div', 'feat-row');
-    const n = el('span', 'feat-n pc-cap skel', '00');
-    const btn = countButton('pc feat-pc', [n]);
+    const n = el('span', 'tc-n pc-cap skel', '00');
+    const btn = countButton('pc tc-pc', [n]);
     btn.disabled = true; // until the counts are in
     btn.onclick = () => openPair(featItems, i, btn);
-    const names = pairName(f.a, f.b, 'feat-pair');
-    /* Phones: two overlapping headshots above the names (hidden on desktop; photos load only on phones). */
-    const faces = el('span', 'feat-faces');
-    faces.setAttribute('aria-hidden', 'true');
-    names.prepend(faces);
-    r.append(btn, names);
+    r.append(pairName(f.a, f.b, 'feat-pair'), btn);
     feat.append(r);
-    return { f, n, btn, faces };
+    return { f, n, btn };
   });
-  /* Featured faces: phones only (CSS hides them on desktop, so desktop makes no extra calls). Initials until a photo
-     arrives, or if there is none. */
-  let facesDone = false;
-  const loadFaces = () => {
-    if (facesDone || !mobile.matches) return;
-    facesDone = true;
-    featRows.forEach(({ f, faces }) => {
-      [f.a, f.b].forEach((p) => {
-        const slot = el('span', 'feat-face');
-        slot.append(headshot(p.name, null, 36));
-        faces.append(slot);
-        personPhoto(p.id)
-          .then((photo) => photo && slot.replaceChildren(headshot(p.name, photo, 36)))
-          .catch(() => {});
-      });
-    });
-  };
-  loadFaces();
-  mobile.addEventListener('change', loadFaces);
   row.append(left, feat);
   main.append(head, row);
 
@@ -400,7 +435,8 @@ function landing(params = new URLSearchParams()) {
   const th = el('div', 'topc-head');
   const h = el('h2', null, 'Top connections');
   h.id = 'topc-h';
-  const status = el('div', 'topc-note'); // the results header: announces the count after a choice
+  /* The results count is announced to screen readers only (the visible "Top 10 of N pairs" line was removed). */
+  const status = el('div', 'sr-only');
   status.setAttribute('aria-live', 'polite');
   th.append(h, status);
 
@@ -455,8 +491,9 @@ function landing(params = new URLSearchParams()) {
   table.setAttribute('aria-labelledby', 'topc-h');
   const hr = el('div', 'topc-row topc-cols');
   hr.setAttribute('role', 'row');
-  ['Rank', 'Pair', 'Roles', 'Projects', 'Years'].forEach((t) => {
-    const c = el('div', null, t);
+  /* Projects sits right after the pair (it was after Roles); the rank column is headed "#". */
+  [['#', 'tc-rank'], ['Pair', 'tc-pair-h'], ['Projects', 'tc-nh'], ['Roles', 'tc-roles'], ['Years', 'tc-yrs']].forEach(([t, cls]) => {
+    const c = el('div', cls, t);
     c.setAttribute('role', 'columnheader');
     hr.append(c);
   });
@@ -480,7 +517,7 @@ function landing(params = new URLSearchParams()) {
     rowsBox.replaceChildren(...Array.from({ length: 10 }, () => {
       const r = el('div', 'topc-row skel-row');
       r.setAttribute('aria-hidden', 'true');
-      ['tc-rank', 'tc-pair', 'tc-roles', 'tc-n', 'tc-yrs'].forEach((c) => r.append(el('div', c, el('i', 'skel-bar'))));
+      ['tc-rank', 'tc-pair', 'tc-nc', 'tc-roles', 'tc-yrs'].forEach((c) => r.append(el('div', c, el('i', 'skel-bar'))));
       return r;
     }));
     status.textContent = 'Loading…';
@@ -530,10 +567,10 @@ function landing(params = new URLSearchParams()) {
       const r = el('div', 'topc-row');
       r.setAttribute('role', 'row');
       [
-        el('div', 'tc-rank', pad2(t.rank)),
+        el('div', 'tc-rank', String(t.rank)),
         pairName(t.a, t.b, 'tc-pair'),
-        el('div', 'tc-roles', t.roles.join(' + ')),
         countCell(t, i),
+        el('div', 'tc-roles', t.roles.join(' + ')),
         el('div', 'tc-yrs', years(t.first, t.last)),
       ].forEach((c) => {
         c.setAttribute('role', 'cell');
