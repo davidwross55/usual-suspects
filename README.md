@@ -49,7 +49,7 @@ node scripts/build-top-connections.mjs
 - It needs a TMDB token: `TMDB_TOKEN` in the environment, or `VITE_TMDB_TOKEN` in `.env`. The token is never printed.
 - It takes about a minute and about 9,000 calls (more if TMDB rate-limits). It prints the call count and runtime, the Featured counts, the number of qualifying pairs per era x pairing (warning below 20), and the all-time top 10 of each pairing. There is no popularity floor: the table ranks most projects together, and a pair needs one of its two people on the seed list.
 - A decade needs at least 8 any-two-people pairs to get a button on the homepage, and every era x pairing should have 20+ pairs (the table shows up to 20). If one comes up short, add names from that era and role to the seed list and re-run.
-- Edit the seed names at the top of the script, the featured pairs and quick picks in `src/featured.js`. Commit the regenerated JSON.
+- Edit the seed names at the top of the script, the Featured pool (`FEATURED_POOL`, rotated daily by `src/rotation.js`) and quick picks in `src/featured.js`. Every pool pair is stored in the JSON; `npm test` fails if one is missing. Commit the regenerated JSON.
 
 ## Design system: Link
 

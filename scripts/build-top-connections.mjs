@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * Builds src/topConnections.json for the homepage: the "Top connections" table (every era x pairing) and the pairs
- * behind Featured connections (src/featured.js). Run by hand when you want fresh numbers:
+ * behind Featured connections (every FEATURED_POOL pair in src/featured.js). Run by hand when you want fresh numbers:
  *
  *   node scripts/build-top-connections.mjs
  *
@@ -18,14 +18,14 @@
  * - A pair is ranked only if one side is a seed, so every shared film was crawled (counts are complete for films
  *   with MIN_VOTES+ votes). There is no popularity floor: Top connections ranks most projects together.
  * - Stored: the union of the top PER_WINDOW pairs of every era x pairing (the page shows at most 20, so its top 20 is
- *   exact) plus the Featured pairs, each with its films as [year, collectionId or 0, pairing bits] and r, each
+ *   exact) plus every Featured pool pair, each with its films as [year, collectionId or 0, pairing bits] and r, each
  *   person's usual role; and the full counts per era x pairing. The page computes every number from these.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RULES } from '../src/config.js';
-import { FEATURED } from '../src/featured.js';
+import { FEATURED_POOL } from '../src/featured.js';
 import { PAIRINGS, KEY_JOBS, ROLE_ORDER, isCountedCast, isCountedCrew, classifyFilm, isShort, gendered, rankPairs, connectionWindows, pairSummary, ALL_TIME } from '../src/pairings.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -170,7 +170,7 @@ await pool([...new Set(SEEDS)], CONCURRENCY, async (name) => {
   seen(p);
 });
 const seedSet = new Set(seeds);
-for (const f of FEATURED) for (const s of [f.a, f.b]) if (!seedSet.has(s.id)) console.warn('featured person is not a seed (count may be incomplete):', s.name);
+for (const f of FEATURED_POOL) for (const s of [f.a, f.b]) if (!seedSet.has(s.id)) console.warn('featured person is not a seed (count may be incomplete):', s.name);
 console.log('seeds resolved:', seeds.length, 'of', new Set(SEEDS).size);
 
 const films = new Map(); // movie id -> year (collection id is read from the details call)
@@ -248,12 +248,12 @@ for (const pr of PAIRINGS) {
   }
 }
 
-/* Stored pairs: the union of every era x pairing's top PER_WINDOW, plus the Featured pairs. */
+/* Stored pairs: the union of every era x pairing's top PER_WINDOW, plus every Featured pool pair (the homepage rotates through them). */
 const pk = (x, y) => Math.min(x, y) + '-' + Math.max(x, y);
-const keep = new Set(FEATURED.map((f) => pk(f.a.id, f.b.id)));
+const keep = new Set(FEATURED_POOL.map((f) => pk(f.a.id, f.b.id)));
 for (const pr of PAIRINGS) for (const w of eras) tops[pr.id][w.id].forEach((r) => keep.add(pk(r.a.id, r.b.id)));
 const stored = cands.filter((p) => keep.has(pk(p.a.id, p.b.id)));
-for (const f of FEATURED) if (!stored.some((p) => pk(p.a.id, p.b.id) === pk(f.a.id, f.b.id))) console.warn('no shared films found for', f.a.name, '+', f.b.name);
+for (const f of FEATURED_POOL) if (!stored.some((p) => pk(p.a.id, p.b.id) === pk(f.a.id, f.b.id))) console.warn('no shared films found for', f.a.name, '+', f.b.name);
 
 /* ---------- write: header pretty, one line per pair ---------- */
 const head = {
@@ -267,7 +267,7 @@ writeFileSync(OUT, body + ',\n "pairs": [\n' + stored.map((p) => '  ' + JSON.str
 
 const sig = (r) => r.rank + '. ' + r.a.name + ' × ' + r.b.name + ' (' + r.projects + ')';
 console.log('TMDB calls:', calls, ' runtime:', Math.round((Date.now() - t0) / 1000) + 's');
-console.log('featured:', FEATURED.map((f) => {
+console.log('featured pool:', FEATURED_POOL.map((f) => {
   const p = stored.find((x) => x.a.id === Math.min(f.a.id, f.b.id) && x.b.id === Math.max(f.a.id, f.b.id));
   return f.a.name + ' + ' + f.b.name + ' = ' + (p ? pairSummary(p, ALL_TIME, 'all').projects : 0);
 }).join('; '));
