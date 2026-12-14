@@ -1,7 +1,7 @@
 import { img } from './tmdb.js';
-import { projectsWith, closestCollaborators, sideRoles, projectCount, lifeSpan, visibleCast, popularityScores, studioCounts, rankedConnections, orderCoStars, collectionLabel, distinctUnits } from './model.js';
+import { projectsWith, closestCollaborators, projectCount, lifeSpan, visibleCast, popularityScores, studioCounts, rankedConnections, orderCoStars, collectionLabel, distinctUnits } from './model.js';
 import { RULES } from './config.js';
-import { mobile, dragToClose, openSheet } from './sheet.js';
+import { mobile, dragToClose } from './sheet.js';
 
 /* Faces and poster placeholders are gray by default. Set true for the tinted variant. */
 const COLOR_FACES = false;
@@ -15,8 +15,6 @@ const TINTS = [
 /* Base unit: the label column, the portrait panel and every film column are 220px, so hero lines meet column lines. */
 const COL_W = 220;
 const LAB_W = 220;
-const ORD = ['first', 'second', 'third', 'fourth'];
-const SIDE_LABEL = { dir: 'Director', dp: 'Cinematographer', mu: 'Composer', ed: 'Editor' };
 
 const hash = (s) => {
   let h = 0;
@@ -72,12 +70,25 @@ function avatar(name, photo, size) {
   return a;
 }
 
+/* A round headshot for other modules (homepage Featured): initials when there is no photo. */
+export const headshot = (name, photo, size) => avatar(name, photo, size);
+
 /* Work types in the key. */
 export const typeOf = (w) => (w.kind === 'tv' ? 'tv' : 'film');
 const TYPES = [
   ['film', 'Film'],
   ['tv', 'TV'],
 ];
+
+/* Mobile timeline entries, collapsed: how many of each lane to show, by the root's department ("top" = most
+   projects together with the root). Anything else is one "Show more" away. */
+const LEAN = {
+  Acting: { dir: 1, cast: 3 },
+  Directing: { cast: 3, dp: 1 },
+  other: { dir: 1, cast: 1 }, // writers, cinematographers and every other department
+};
+/* Mobile entries the reader expanded, per profile (kept across re-draws: pin, filters, resize). */
+const openEntries = new Map();
 
 /*
  * Name fitting, shared by the profile hero and the homepage title: two balanced lines split at a word boundary
@@ -171,18 +182,19 @@ export function hero(profile, strip) {
   } else fallback();
 
   const facts = [];
-  const fact = (label, value) => {
-    if (value !== null && value !== undefined && value !== '') facts.push([label, String(value)]);
+  /* key: which fact a cell holds (hs-age, hs-proj, hs-since, hs-role), so the mobile layout can place each one */
+  const fact = (key, label, value) => {
+    if (value !== null && value !== undefined && value !== '') facts.push([label, String(value), key]);
   };
   const life = lifeSpan(profile.birthday, profile.deathday);
-  if (life) fact(life.label, life.value);
-  fact('Projects', projectCount(profile.works) || null);
+  if (life) fact('age', life.label, life.value);
+  fact('proj', 'Projects', projectCount(profile.works) || null);
   const years = profile.works.map((w) => Math.floor(w.d)).filter(Number.isFinite);
-  fact('Active since', years.length ? Math.min(...years) : null);
-  fact('Primary role', profile.dept);
+  fact('since', 'Active since', years.length ? Math.min(...years) : null);
+  fact('role', 'Primary role', profile.dept);
   const dl = el('dl', 'hero-stats');
   for (let k = 0; k < 4; k++) {
-    const cell = el('div', 'hs');
+    const cell = el('div', 'hs hs-' + (facts[k] ? facts[k][2] : 'none'));
     if (facts[k]) cell.append(el('dt', 'lab', facts[k][0]), el('dd', null, facts[k][1]));
     dl.append(cell);
   }
@@ -199,7 +211,7 @@ export function hero(profile, strip) {
 export function stripFrame() {
   const s = el('section', 'cc');
   s.setAttribute('aria-labelledby', 'cc-h');
-  const head = el('h2', 'cc-h lab', 'Closest collaborators');
+  const head = el('h2', 'cc-h sec-h', 'Top collaborators');
   head.id = 'cc-h';
   const body = el('div', 'cc-body');
   const crew = el('div', 'cc-col cc-crew');
@@ -235,11 +247,10 @@ const firstName = (n) => String(n || '').split(/\s+/)[0];
 
 export function draw(ui, profile, opts) {
   const { sc, ov, ovi, vp, st, strip, key, range, drawer } = ui;
-  const { show, onToggle, onFilters, castExpanded, onToggleCast, onOpen, onPin, onClose, pin, order, onOrder, scrollToPin, hint, href } = opts;
+  const { show, onToggle, castExpanded, onToggleCast, onOpen, onPin, onClose, pin, order, onOrder, scrollToPin, hint, href } = opts;
   const small = mobile.matches; // mobile layout: vertical timeline, Filters sheet
 
-  /* ---- key: type filter chips with live counts, then the order toggle (mobile: Filters button + sheet) ---- */
-  const mobileKey = mobileKeyFactory({ order, onOrder, onFilters });
+  /* ---- key: type filter chips with live counts, then the order toggle (the same controls on mobile) ---- */
   key.replaceChildren();
   const chips = el('div', 'kcs');
   chips.setAttribute('role', 'group');
@@ -289,7 +300,7 @@ export function draw(ui, profile, opts) {
     seg.append(b);
   });
   ord.append(seg);
-  key.append(chips, ord, mobileKey(have, on));
+  key.append(chips, ord);
 
   const works = profile.works.filter((w) => on[typeOf(w)]);
   const vis = new Set(works.map((w) => w.id));
@@ -442,12 +453,100 @@ export function draw(ui, profile, opts) {
   const shared = new Set(groups.flatMap((g) => g.apps.map((x) => x.wid)));
 
   /* Mobile: the same columns, people and callbacks as a vertical list grouped by decade (by tens of ranks in the
-     Popularity order), with a sticky group label. Each entry: poster, type and year, title, the root's role, up to
-     three co-stars as person rows (rings, badges, drawer), then one line per crew lane and the studio. */
+     Popularity order), with a sticky group label. Each entry: poster, type and year, title, the root's role, then one
+     label | value grid for its people. Collapsed, an entry is lean by the root's role (LEAN); "Show more" under the
+     co-stars expands it in place to the full credits (co-stars up to RULES.castExpanded, every crew lane, studio). */
+  const studioN = small && cols.some((c) => c.first && c.w.studio) ? studioCounts(profile.works) : null;
+  if (!openEntries.has(profile.id)) openEntries.set(profile.id, new Set());
+  const opened = openEntries.get(profile.id);
+  const entryKey = (c) => c.w.id + (c.season ? ':' + c.season.n : '');
+  const lean = LEAN[profile.dept] || (isActor ? LEAN.Acting : LEAN.other);
+  /* "top" = most projects together with the root (the badge number); ties keep billing / credit order */
+  const top = (list, n) =>
+    list
+      .map((p, k) => [p, k])
+      .sort((x, y) => count(y[0].id) - count(x[0].id) || x[1] - y[1])
+      .slice(0, n)
+      .map(([p]) => p);
+  function entry(c, i) {
+    const t = typeOf(c.w);
+    const e = el('article', 'ml-e ' + t);
+    const head = el('div', 'ml-top');
+    const po = poster(c.w, 72, 108);
+    const tx = el('div', 'ml-tx');
+    tx.append(el('div', 'ml-cap', (t === 'tv' ? 'TV' : 'Film') + ' · ' + colLabel(c, i)), el('h4', 'tt', c.w.title));
+    if (c.w.upcoming) {
+      po.classList.add('upc');
+      tx.append(el('div', 'upc-tag', 'Upcoming'));
+    }
+    if (c.sub) tx.append(el('div', 'rl', c.sub));
+    if (c.w.role && c.first) tx.append(el('div', 'rl', c.w.role));
+    head.append(po, tx);
+    e.append(head);
+
+    const L = lanesOf(c) || {};
+    const open = opened.has(entryKey(c));
+    const full = {
+      cast: L.cast && L.cast.length ? visibleCast(orderCoStars(L.cast, count, 2, (pid) => distinctUnits(projects(pid))), true) : [],
+      dir: L.dir || [],
+      wri: L.wri || [],
+      dp: L.dp || [],
+      mu: L.mu || [],
+    };
+    const shown = open ? full : Object.fromEntries(Object.keys(full).map((k) => [k, top(full[k], lean[k] || 0)]));
+    const studio = c.first && c.w.studio ? c.w.studio : null;
+    const hidden = Object.keys(full).some((k) => full[k].length > shown[k].length) || (!open && !!studio);
+    const rows = el('div', 'ml-rows');
+    const rowOf = (label, value) => {
+      rows.append(el('div', 'ml-l lab', label), value);
+    };
+    let more = null;
+    if (hidden || open) {
+      more = el('button', 'more ml-more', open ? 'Show fewer' : 'Show more');
+      more.type = 'button';
+      more.setAttribute('aria-expanded', String(open));
+      more.onclick = () => {
+        if (open) opened.delete(entryKey(c));
+        else opened.add(entryKey(c));
+        const next = entry(c, i);
+        e.replaceWith(next);
+        entries[i] = next;
+        const b = next.querySelector('.ml-more');
+        if (b) b.focus({ preventScroll: true });
+        if (view) view.updVp();
+      };
+    }
+    if (shown.cast.length) {
+      const v = el('div', 'ml-v ml-cast');
+      shown.cast.forEach((p) => v.append(person(p, c.w.id, 'cast', /^as /.test(p.role || '') ? p.role : null)));
+      if (more) v.append(more);
+      rowOf(isActor ? 'Co-stars' : 'Starring', v);
+    }
+    [['dir', 'Directed by'], ['wri', 'Written by'], ['dp', 'Cinematography'], ['mu', 'Music by']].forEach(([lane, label]) => {
+      if (!shown[lane].length) return;
+      const v = el('div', 'ml-v ml-names');
+      shown[lane].forEach((p) => v.append(crewLink(p, c.w.id, lane)));
+      rowOf(label, v);
+    });
+    if (open && studio) {
+      const co = el('div', 'co', studio.name);
+      co.append(el('span', 'con', String(studioN.get(studio.name) || 1)));
+      const v = el('div', 'ml-v');
+      v.append(co);
+      rowOf('Produced by', v);
+    }
+    if (more && !shown.cast.length) {
+      const v = el('div', 'ml-v');
+      v.append(more);
+      rowOf('', v);
+    }
+    if (rows.childNodes.length) e.append(rows);
+    return e;
+  }
+  const entries = [];
+  let view = null;
   function mobileList() {
     const list = el('div', 'ml');
-    const entries = [];
-    const studioN = cols.some((c) => c.first && c.w.studio) ? studioCounts(profile.works) : null;
     let sec = null;
     let g0 = null;
     cols.forEach((c, i) => {
@@ -459,50 +558,11 @@ export function draw(ui, profile, opts) {
         sec.append(el('h3', 'ml-h lab', label));
         list.append(sec);
       }
-      const t = typeOf(c.w);
-      const e = el('article', 'ml-e ' + t);
-      const top = el('div', 'ml-top');
-      const po = poster(c.w, 72, 108);
-      const tx = el('div', 'ml-tx');
-      tx.append(el('div', 'ml-cap', (t === 'tv' ? 'TV' : 'Film') + ' · ' + colLabel(c, i)), el('h4', 'tt', c.w.title));
-      if (c.w.upcoming) {
-        po.classList.add('upc');
-        tx.append(el('div', 'upc-tag', 'Upcoming'));
-      }
-      if (c.sub) tx.append(el('div', 'rl', c.sub));
-      if (c.w.role && c.first) tx.append(el('div', 'rl', c.w.role));
-      top.append(po, tx);
-      e.append(top);
-      const L = lanesOf(c);
-      if (L && L.cast && L.cast.length) {
-        const cs = el('div', 'ml-cast');
-        visibleCast(orderCoStars(L.cast, count, 2, (pid) => distinctUnits(projects(pid))), false).forEach((p) =>
-          cs.append(person(p, c.w.id, 'cast', /^as /.test(p.role || '') ? p.role : null))
-        );
-        e.append(cs);
-      }
-      const lines = el('div', 'ml-crew');
-      [['dir', 'Directed by'], ['wri', 'Written by'], ['dp', 'Cinematography'], ['mu', 'Music by']].forEach(([lane, label]) => {
-        if (!L || !L[lane] || !L[lane].length) return;
-        const names = el('div', 'ml-names');
-        L[lane].forEach((p) => names.append(crewLink(p, c.w.id, lane)));
-        const ln = el('div', 'ml-line');
-        ln.append(el('span', 'ml-l lab', label), names);
-        lines.append(ln);
-      });
-      if (c.first && c.w.studio) {
-        const ln = el('div', 'ml-line');
-        const co = el('div', 'co', c.w.studio.name);
-        co.append(el('span', 'con', String(studioN.get(c.w.studio.name) || 1)));
-        ln.append(el('span', 'ml-l lab', 'Produced by'), co);
-        lines.append(ln);
-      }
-      if (lines.childNodes.length) e.append(lines);
+      const e = entry(c, i);
       sec.append(e);
       entries.push(e);
     });
     sc.replaceChildren(list);
-    return entries;
   }
   /* A crew name on a mobile entry: one button per person (44px tall), with the same click rule and ring as a lane
      face, drawn as a name and the projects-together count instead of a headshot. */
@@ -526,7 +586,7 @@ export function draw(ui, profile, opts) {
     };
     return b;
   }
-  const entries = small ? mobileList() : null;
+  if (small) mobileList();
 
   const left = sc.scrollLeft;
   if (!small) sc.replaceChildren(grid);
@@ -539,18 +599,9 @@ export function draw(ui, profile, opts) {
   /* ---- closest collaborators: CREW = slots 0-1, CAST = slots 2-5 column-first. Click pins the drawer. ---- */
   const slots = closestCollaborators(profile, vis);
   const [crewTiles, castTiles] = strip.querySelectorAll('.cc-tiles');
-  const missing = sideRoles(profile.dept).filter((r) => !slots.slice(0, 2).some((p) => p && p.role === r));
-  const tile = (p, i, group) => {
-    if (!p) {
-      const e = el('div', 'cct empty');
-      const ring = el('div', 'av ghost', '–');
-      ring.setAttribute('aria-hidden', 'true');
-      const t = el('div', 'cct-t');
-      const role = group === 'crew' ? SIDE_LABEL[missing.shift()] || 'Crew' : 'Cast';
-      t.append(el('div', 'cct-role lab', role), el('div', 'cct-name', 'No ' + ORD[i] + ' match'), el('div', 'cct-sub', 'Needs 2+ projects together'));
-      e.append(ring, t);
-      return e;
-    }
+  /* A slot with no match is not drawn; a group with none hides with its sub-header, and the whole section (heading
+     included) hides when nobody qualifies. */
+  const tile = (p) => {
     const b = el('button', 'cct mc-row');
     b.type = 'button';
     b.dataset.pid = String(p.id);
@@ -565,8 +616,13 @@ export function draw(ui, profile, opts) {
     b.onclick = () => onPin({ pid: p.id, label: p.label, origin: 'strip' });
     return b;
   };
-  crewTiles.replaceChildren(...slots.slice(0, 2).map((p, i) => tile(p, i, 'crew')));
-  castTiles.replaceChildren(...slots.slice(2).map((p, i) => tile(p, i, 'cast')));
+  const crewP = slots.slice(0, 2).filter(Boolean);
+  const castP = slots.slice(2).filter(Boolean);
+  crewTiles.replaceChildren(...crewP.map(tile));
+  castTiles.replaceChildren(...castP.map(tile));
+  crewTiles.parentElement.hidden = !crewP.length;
+  castTiles.parentElement.hidden = !castP.length;
+  strip.hidden = !crewP.length && !castP.length;
 
   /* ---- drawer ---- */
   /* Connections: every ringed collaborator, ranked by projects together. The stepper walks this list and wraps. */
@@ -589,13 +645,16 @@ export function draw(ui, profile, opts) {
   const N = cols.length;
   const GAP = 2;
   ovi.replaceChildren();
-  ovi.style.gridTemplateColumns = N ? 'repeat(' + N + ', minmax(0, 1fr))' : 'none';
+  /* Mobile: the full overview is a wrapping grid of squares in list order (left to right, then down), no labels. */
+  ovi.style.gridTemplateColumns = small ? '' : N ? 'repeat(' + N + ', minmax(0, 1fr))' : 'none';
   const ovW = ov.clientWidth || 600;
   const cellW = N ? (ovW - GAP * (N - 1)) / N : 0;
   const labelSpan = (text) => Math.max(1, Math.ceil((text.length * 6.2 + 10) / (cellW + GAP))); // mono 10px ≈ 6.2px/char
   const at2 = (node, col, row, n = 1) => {
-    node.style.gridColumn = col + 1 + ' / span ' + n;
-    node.style.gridRow = String(row);
+    if (!small) {
+      node.style.gridColumn = col + 1 + ' / span ' + n;
+      node.style.gridRow = String(row);
+    }
     ovi.appendChild(node);
     return node;
   };
@@ -610,7 +669,7 @@ export function draw(ui, profile, opts) {
     .map((label, i) => [i, label])
     .filter(([, label]) => label);
   let free = 0;
-  wanted.forEach(([i, label]) => {
+  if (!small) wanted.forEach(([i, label]) => {
     const k = labelSpan(label);
     if (i < free || i + k > N) return;
     at2(el('div', 'oy', label), i, 2, k);
@@ -625,6 +684,51 @@ export function draw(ui, profile, opts) {
     ov.append(ovRange);
   }
 
+  /* Mobile: once the full overview scrolls away, a slim one-row scrubber stays fixed at the top (safe-area aware): the
+     same squares as thin segments and a marker under the entries on screen; tap or drag to jump. The decade label
+     sticks right under it (CSS: top = its height). */
+  const band = ov.closest('.ovb');
+  let slim = band && band.querySelector('.ovs');
+  if (small && band && !slim) {
+    slim = el('div', 'ovs');
+    slim.setAttribute('aria-hidden', 'true');
+    const inner = el('div', 'ovs-in');
+    inner.append(el('div', 'ovs-t'), el('div', 'ovs-m'));
+    slim.append(inner);
+    band.append(slim);
+  }
+  if (slim) slim.hidden = !small;
+  const segs = [];
+  if (small && slim) {
+    const track = slim.querySelector('.ovs-t');
+    track.replaceChildren(...cols.map((c) => {
+      const q = el('i', typeOf(c.w) + (shared.has(c.w.id) ? ' acc' : ''));
+      segs.push(q);
+      return q;
+    }));
+    const jump = (e, smooth) => {
+      const r = track.getBoundingClientRect();
+      const i = Math.max(0, Math.min(N - 1, Math.floor(((e.clientX - r.left) / r.width) * N)));
+      entries[i].scrollIntoView({ behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto', block: 'start' });
+    };
+    let drag = null;
+    slim.onpointerdown = (e) => {
+      if (!N) return;
+      drag = { x: e.clientX, moved: false };
+      slim.setPointerCapture(e.pointerId);
+    };
+    slim.onpointermove = (e) => {
+      if (!drag) return;
+      if (Math.abs(e.clientX - drag.x) > 4) drag.moved = true;
+      if (drag.moved) jump(e, false);
+    };
+    slim.onpointerup = (e) => {
+      if (drag && !drag.moved) jump(e, true);
+      drag = null;
+    };
+    slim.onpointercancel = () => (drag = null);
+  }
+
   const drawerOpen = () => drawer.classList.contains('open');
   function updVp() {
     if (!N) {
@@ -635,8 +739,8 @@ export function draw(ui, profile, opts) {
     let v;
     let x;
     if (small) {
-      /* the entries on screen (below the sticky group label) make the frame */
-      const topY = 46; // the 44px sticky label, plus rounding
+      /* the entries on screen (below the slim strip and the sticky group label) make the frame */
+      const topY = (slim ? slim.getBoundingClientRect().height : 0) + 46; // + the 44px label, plus rounding
       let fi = entries.findIndex((e) => e.getBoundingClientRect().bottom > topY);
       if (fi < 0) fi = N - 1;
       let li = fi;
@@ -648,6 +752,16 @@ export function draw(ui, profile, opts) {
       if (drawerOpen()) visW -= Math.max(0, sc.getBoundingClientRect().right - drawer.getBoundingClientRect().left);
       v = Math.min(N, Math.max(0.5, visW / COL_W));
       x = Math.max(0, Math.min(sc.scrollLeft / COL_W, N - v));
+    }
+    if (small && slim) {
+      const rb = band.getBoundingClientRect();
+      const lb = sc.getBoundingClientRect();
+      const sh = slim.offsetHeight; // shown once the full overview has scrolled under it
+      slim.classList.toggle('on', rb.bottom < sh && lb.bottom > sh + 44);
+      const m = slim.querySelector('.ovs-m');
+      m.style.left = (x / N) * 100 + '%';
+      m.style.width = (v / N) * 100 + '%';
+      segs.forEach((q, i) => q.classList.toggle('out', i < x || i >= x + v));
     }
     const pitch = '(100% + ' + GAP + 'px) / ' + N;
     vp.style.left = 'calc(' + pitch + ' * ' + x.toFixed(4) + ')';
@@ -666,7 +780,7 @@ export function draw(ui, profile, opts) {
     /* the label starts at the frame's left edge, shifted left if it would run past the strip */
     const pitchPx = (ov.clientWidth + GAP) / N;
     const labelW = ovRange.textContent.length * 6.2;
-    ovRange.style.left = Math.max(0, Math.min(x * pitchPx, ov.clientWidth - labelW)) + 'px';
+    ovRange.style.left = small ? '0px' : Math.max(0, Math.min(x * pitchPx, ov.clientWidth - labelW)) + 'px';
   }
   sc.onscroll = updVp;
   updVp();
@@ -684,7 +798,9 @@ export function draw(ui, profile, opts) {
   ov.onclick = small
     ? (e) => {
         if (!N) return;
-        const i = Math.max(0, Math.min(N - 1, Math.floor(colAt(e))));
+        const sq = e.target.closest('.ob');
+        if (!sq) return;
+        const i = squares.indexOf(sq);
         const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
         entries[i].scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
       }
@@ -713,126 +829,8 @@ export function draw(ui, profile, opts) {
   ov.onpointercancel = end;
 
   st.textContent = works.length ? hint : 'Nothing to show for this person yet.';
-  return { updVp };
-}
-
-/*
- * Mobile key: one compact row, "Filters · n" (opens a bottom sheet with Film/TV and Order, Apply / Clear all) and a
- * small Year | Popularity toggle; active filters show under it as one line of removable chips (scrolls sideways, never
- * wraps). Built on every draw next to the desktop chips; CSS shows one or the other. Same state, same callbacks.
- */
-function mobileKeyFactory({ order, onOrder, onFilters }) {
-  return function mobileKey(have, on) {
-    const box = el('div', 'mkey');
-    const both = have.film > 0 && have.tv > 0;
-    const active = [];
-    if (both && on.film !== on.tv) active.push([(on.film ? 'Film' : 'TV') + ' only', () => onFilters({ film: true, tv: true, order })]);
-    if (order === 'pop') active.push(['By popularity', () => onFilters({ ...on, order: 'chrono' })]);
-    const bar = el('div', 'mk-bar');
-    const fb = el('button', 'kc lab mk-filters', 'Filters');
-    fb.type = 'button';
-    fb.setAttribute('aria-haspopup', 'dialog');
-    if (active.length) {
-      fb.append(el('span', 'kn', ' · ' + active.length));
-      fb.setAttribute('aria-label', 'Filters, ' + active.length + ' active');
-    }
-    fb.onclick = () => openFilterSheet(fb, have, on);
-    const seg = el('div', 'seg mk-seg');
-    seg.setAttribute('role', 'group');
-    seg.setAttribute('aria-label', 'Order');
-    [['chrono', 'Year'], ['pop', 'Popularity']].forEach(([m, label]) => {
-      const b = el('button', 'lab', label);
-      b.type = 'button';
-      b.setAttribute('aria-pressed', String(order === m));
-      b.onclick = () => order !== m && onOrder(m);
-      seg.append(b);
-    });
-    bar.append(fb, seg);
-    box.append(bar);
-    if (active.length) {
-      const row = el('div', 'mk-chips');
-      row.setAttribute('role', 'group');
-      row.setAttribute('aria-label', 'Active filters');
-      active.forEach(([label, clear]) => {
-        const c = el('button', 'kc lab mk-chip', label);
-        c.type = 'button';
-        c.setAttribute('aria-label', 'Remove filter: ' + label);
-        c.append(el('span', 'mk-x', '×'));
-        c.onclick = clear;
-        row.append(c);
-      });
-      box.append(row);
-    }
-    return box;
-  };
-
-  /* The sheet edits a copy; Apply commits it, Clear all resets to the defaults (both types, by year). */
-  function openFilterSheet(trigger, have, on) {
-    const next = { film: on.film, tv: on.tv, order };
-    const body = el('div', 'fs');
-    const types = el('div', 'kcs');
-    types.setAttribute('role', 'group');
-    types.setAttribute('aria-label', 'Show work types');
-    const ords = el('div', 'seg');
-    ords.setAttribute('role', 'group');
-    ords.setAttribute('aria-label', 'Order');
-    const paint = () => {
-      types.replaceChildren();
-      TYPES.forEach(([t, label]) => {
-        const b = el('button', 'kc lab ' + t);
-        b.type = 'button';
-        b.append(el('i', 'ks'), label + ' ', el('span', 'kn', String(have[t])));
-        b.setAttribute('aria-pressed', String(next[t]));
-        const locked = next[t] && TYPES.every(([o]) => o === t || !next[o]);
-        if (!have[t]) b.disabled = true;
-        else if (locked) {
-          b.setAttribute('aria-disabled', 'true');
-          b.dataset.tip = 'At least one type stays on';
-        }
-        b.onclick = () => {
-          if (locked) {
-            b.classList.add('tip');
-            clearTimeout(b._t);
-            b._t = setTimeout(() => b.classList.remove('tip'), 1600);
-            return;
-          }
-          next[t] = !next[t];
-          paint();
-          types.querySelector('.' + t).focus();
-        };
-        types.append(b);
-      });
-      ords.replaceChildren();
-      [['chrono', 'Chronological'], ['pop', 'Popularity']].forEach(([m, label]) => {
-        const b = el('button', 'lab', label);
-        b.type = 'button';
-        b.setAttribute('aria-pressed', String(next.order === m));
-        b.onclick = () => {
-          next.order = m;
-          paint();
-          ords.children[m === 'pop' ? 1 : 0].focus();
-        };
-        ords.append(b);
-      });
-    };
-    paint();
-    body.append(el('h3', 'fs-l lab', 'Show'), types, el('h3', 'fs-l lab', 'Order'), ords);
-    const clear = el('button', 'kc lab fs-clear', 'Clear all');
-    clear.type = 'button';
-    const apply = el('button', 'kc lab fs-apply', 'Apply');
-    apply.type = 'button';
-    const sheet = openSheet({ title: 'Filters', body, actions: [clear, apply], returnFocus: trigger });
-    clear.onclick = () => {
-      next.film = have.film > 0;
-      next.tv = have.tv > 0;
-      next.order = 'chrono';
-      paint();
-    };
-    apply.onclick = () => {
-      sheet.close();
-      onFilters({ film: next.film, tv: next.tv, order: next.order });
-    };
-  }
+  view = { updVp };
+  return view;
 }
 
 function poster(w, wd, ht) {
@@ -936,7 +934,6 @@ function renderDrawer(dr, profile, pin, groups, { onClose, href, step, rank, tot
   );
   if (rank) t.append(el('div', 'dr-rank', 'Connection ' + rank + ' of ' + total + ' · ranked by projects together'));
   who.append(av, t);
-  body.append(who);
 
   const rootFirst = firstName(profile.name);
   const theirFirst = firstName(name);
@@ -960,8 +957,9 @@ function renderDrawer(dr, profile, pin, groups, { onClose, href, step, rank, tot
   foot.href = href(pin.pid);
   foot.append(el('span', 'mc-link', 'View ' + name + '’s profile'), el('span', 'dr-arr', '→'));
   dr.setAttribute('aria-labelledby', 'dr-name');
-  if (swap) [body, foot].forEach((n) => n.classList.add('swap'));
-  dr.append(head, body, foot);
+  /* The person block stays put; only the project list scrolls beneath it. */
+  if (swap) [who, body, foot].forEach((n) => n.classList.add('swap'));
+  dr.append(head, who, body, foot);
 }
 
 /*
@@ -991,7 +989,6 @@ export function renderPairDrawer(dr, pair, films, { onClose, step, rank, total, 
   const top = el('div', 'dr-pairbox');
   top.append(who, scope);
   if (rank) top.append(el('div', 'dr-rank', 'Pair ' + rank + ' of ' + total + ' · in the order shown'));
-  body.append(top);
 
   if (!list && films && films.error) {
     const line = el('div', 'dr-err');
@@ -1020,6 +1017,6 @@ export function renderPairDrawer(dr, pair, films, { onClose, step, rank, total, 
   names.textContent = pair.a.name + ' and ' + pair.b.name;
   body.append(names);
   dr.setAttribute('aria-labelledby', 'dr-pairname');
-  if (swap) body.classList.add('swap');
-  dr.append(head, body);
+  if (swap) [top, body].forEach((n) => n.classList.add('swap'));
+  dr.append(head, top, body);
 }

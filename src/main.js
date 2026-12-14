@@ -1,9 +1,9 @@
 import './styles.css';
 import './styles/links.css';
 import { APP_NAME, DEMO, RULES } from './config.js';
-import { search, getProfile, sharedProjects } from './data.js';
+import { search, getProfile, sharedProjects, personPhoto } from './data.js';
 import { img } from './tmdb.js';
-import { draw, hero, stripFrame, fitName, renderPairDrawer } from './grid.js';
+import { draw, hero, stripFrame, fitName, renderPairDrawer, headshot } from './grid.js';
 import { attachMenu, closeAllMenus } from './menu.js';
 import { mobile, lockScroll, scrim, resetSheets } from './sheet.js';
 import { TRY, TAGLINE, FEATURED } from './featured.js';
@@ -13,7 +13,7 @@ const app = document.getElementById('app');
 const HINT = 'Click a collaborator tile or a ringed face to see shared projects · click any other face to open their page';
 /* show: which work types are visible (key chips). Film and TV start on; at least one always stays on. Crew lanes are always on.
    order: 'chrono' or 'pop', mirrored in the hash as ?order=pop so it can be shared. */
-const state = { trail: [], show: { film: true, tv: true }, castExpanded: false, order: 'chrono', token: 0 };
+const state = { show: { film: true, tv: true }, castExpanded: false, order: 'chrono', token: 0 };
 /* Esc closes the drawer of the current profile page (set per page, cleared on the homepage). */
 let onEsc = null;
 /* The homepage's back/forward handler for its Top connections selects (null off the homepage). */
@@ -62,6 +62,22 @@ const go = (id) => {
 };
 
 const SVG = 'http://www.w3.org/2000/svg';
+/* The sentence tokens' chevron on touch (the native select path): a stroked icon, legible at any size. */
+function chevron() {
+  const s = el('span', 'tok-caret tok-caret-native');
+  s.setAttribute('aria-hidden', 'true');
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 12 12');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M2.5 4.5 6 8l3.5-3.5');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.5');
+  path.setAttribute('stroke-linecap', 'square');
+  svg.append(path);
+  s.append(svg);
+  return s;
+}
 /* Magnifier icon, stroke only, decorative. */
 function magnifier(size) {
   const s = document.createElementNS(SVG, 'svg');
@@ -149,7 +165,6 @@ function searchBox(variant) {
       t.append(el('span', 'sname', r.name), el('span', 'smeta', [r.dept, (r.known || []).join(', ')].filter(Boolean).join(' · ')));
       b.append(a, t);
       b.onclick = () => {
-        state.trail = [];
         list.hidden = true;
         input.value = '';
         go(r.id);
@@ -235,7 +250,12 @@ function countButton(cls, kids) {
 const pairKey = (it) => Math.min(it.a.id, it.b.id) + '-' + Math.max(it.a.id, it.b.id);
 function pairName(a, b, cls) {
   const d = el('div', cls);
-  d.append(nameLink(a), ' ', el('span', 'x', '×'), ' ', nameLink(b));
+  /* "A ×" and "B" are units: inline on desktop (same text as before), one unbroken line each on phones. */
+  const first = el('span', 'pn');
+  first.append(nameLink(a), ' ', el('span', 'x', '×'));
+  const second = el('span', 'pn');
+  second.append(nameLink(b));
+  d.append(first, ' ', second);
   return d;
 }
 
@@ -311,11 +331,17 @@ function landing(params = new URLSearchParams()) {
   const { box, input } = searchBox('big');
   const q = el('div', 'quick');
   q.append(el('span', 'ql', 'Try'));
+  /* The chips sit in a rail: display: contents on desktop (unchanged), a two-row sideways scroller on phones. */
+  const rail = el('div', 'qrail');
   TRY.forEach((p) => {
     const a = el('a', 'qb', p.name);
     a.href = '#/p/' + p.id;
-    q.append(a);
+    rail.append(a);
   });
+  const railEnd = () => rail.classList.toggle('at-end', rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 1);
+  rail.addEventListener('scroll', railEnd, { passive: true });
+  requestAnimationFrame(railEnd);
+  q.append(rail);
   left.append(box, q);
 
   /* Featured connections: names now, counts once src/topConnections.json has loaded (the same counting function,
@@ -333,10 +359,34 @@ function landing(params = new URLSearchParams()) {
     const btn = countButton('pc feat-pc', [n]);
     btn.disabled = true; // until the counts are in
     btn.onclick = () => openPair(featItems, i, btn);
-    r.append(btn, pairName(f.a, f.b, 'feat-pair'));
+    const names = pairName(f.a, f.b, 'feat-pair');
+    /* Phones: two overlapping headshots above the names (hidden on desktop; photos load only on phones). */
+    const faces = el('span', 'feat-faces');
+    faces.setAttribute('aria-hidden', 'true');
+    names.prepend(faces);
+    r.append(btn, names);
     feat.append(r);
-    return { f, n, btn };
+    return { f, n, btn, faces };
   });
+  /* Featured faces: phones only (CSS hides them on desktop, so desktop makes no extra calls). Initials until a photo
+     arrives, or if there is none. */
+  let facesDone = false;
+  const loadFaces = () => {
+    if (facesDone || !mobile.matches) return;
+    facesDone = true;
+    featRows.forEach(({ f, faces }) => {
+      [f.a, f.b].forEach((p) => {
+        const slot = el('span', 'feat-face');
+        slot.append(headshot(p.name, null, 36));
+        faces.append(slot);
+        personPhoto(p.id)
+          .then((photo) => photo && slot.replaceChildren(headshot(p.name, photo, 36)))
+          .catch(() => {});
+      });
+    });
+  };
+  loadFaces();
+  mobile.addEventListener('change', loadFaces);
   row.append(left, feat);
   main.append(head, row);
 
@@ -377,7 +427,7 @@ function landing(params = new URLSearchParams()) {
     s.setAttribute('aria-describedby', 'topc-lead');
     /* Desktop (fine pointer): a trigger + menu that reads and writes this select (src/menu.js). Touch: the select. */
     const m = attachMenu(s, 'topc-lead');
-    wrap.append(s, el('span', 'tok-caret tok-caret-native', '▾'), m.button);
+    wrap.append(s, chevron(), m.button);
     return { wrap, s, sync: m.sync };
   };
   const pairTok = token('Pairing', PAIRINGS.map((x) => [x.id, x.phrase]), (v) => pick({ ...sel, pairing: v }));
@@ -710,19 +760,16 @@ async function profilePage(id) {
   const home = el('a', 'logo'); // icon cell + wordmark: one link home
   home.href = '#/';
   home.append(logoCell(), el('span', 'logo-word', APP_NAME));
-  home.onclick = () => (state.trail = []);
   const { box } = searchBox('nav');
   nav.append(home, box);
 
-  const crumbs = el('nav', 'band crumbs');
-  crumbs.setAttribute('aria-label', 'Trail');
   const main = el('main', 'pmain');
-  /* Two panels with a clean break: the hero panel (nav, trail, hero) closes with the hero's rule, the timeline panel
+  /* Two panels with a clean break: the hero panel (nav, hero) closes with the hero's rule, the timeline panel
      opens with its own top rule, and between them (.pgap) there is only page background. Each panel draws its own
      frame lines, so they end and start at those rules. Until the profile loads, the break is hidden and the panels
      meet, so the frame lines run through. */
   const { top, gap, bottom } = splitFrame(frame);
-  top.append(nav, crumbs, main); // after the demo banner, if any
+  top.append(nav, main); // after the demo banner, if any
   gap.hidden = true;
   bottom.append(footer());
 
@@ -756,34 +803,12 @@ async function profilePage(id) {
 
   document.title = profile.name + ' | ' + APP_NAME;
 
-  // trail handling
-  const at = state.trail.findIndex((t) => String(t.id) === String(profile.id));
-  if (at >= 0) state.trail = state.trail.slice(0, at + 1);
-  else state.trail.push({ id: profile.id, name: profile.name });
-
-  const homeCrumb = el('a', 'mc-link', 'Home');
-  homeCrumb.href = '#/';
-  homeCrumb.onclick = () => (state.trail = []);
-  crumbs.replaceChildren(homeCrumb);
-  state.trail.forEach((t, i) => {
-    crumbs.append(el('span', 'cs', '/'));
-    if (i === state.trail.length - 1) {
-      const cur = el('span', 'cur', t.name);
-      cur.setAttribute('aria-current', 'page');
-      crumbs.append(cur);
-    } else {
-      const a = el('a', 'mc-link', t.name);
-      a.href = href(t.id);
-      crumbs.append(a);
-    }
-  });
-
   main.replaceChildren();
   const strip = stripFrame();
 
   const tlHead = el('div', 'band tlh');
   const range = el('span', 'tlr');
-  tlHead.append(el('h2', 'lab', 'Career timeline'), range);
+  tlHead.append(el('h2', 'sec-h', 'Career timeline'), range);
 
   const key = el('div', 'band key');
 
@@ -909,18 +934,6 @@ async function profilePage(id) {
         state.show[t] = !state.show[t];
         render();
       },
-      /* mobile Filters sheet and chips: types and order at once; focus stays on the Filters button */
-      onFilters: ({ film, tv, order }) => {
-        state.show.film = film;
-        state.show.tv = tv;
-        if (order !== state.order) {
-          state.order = order;
-          history.replaceState(null, '', href(profile.id));
-        }
-        render();
-        const fb = key.querySelector('.mk-filters');
-        if (fb) fb.focus({ preventScroll: true });
-      },
       onOpen: (pid) => go(pid),
     });
   }
@@ -961,7 +974,6 @@ function route() {
     profilePage(decodeURIComponent(m[1]));
   }
   else {
-    state.trail = [];
     landing(new URLSearchParams(q ? q[1] : ''));
   }
 }

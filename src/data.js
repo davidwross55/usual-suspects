@@ -18,6 +18,13 @@ export async function search(q) {
   }));
 }
 
+/* A person's headshot path (homepage Featured faces on phones). Same cached /person call as the profile. */
+export async function personPhoto(id) {
+  if (DEMO) return null;
+  const p = await T.api('/person/' + id);
+  return p.profile_path || null;
+}
+
 export async function getProfile(id, onProgress) {
   const key = String(id);
   if (profiles.has(key)) return profiles.get(key);

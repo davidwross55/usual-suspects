@@ -1,6 +1,6 @@
 # Usual Suspects
 
-Follow the people who keep making movies together. Usual Suspects shows one person's career film by film: a contact-sheet timeline of their work, with lanes for co-stars, directors, writers, camera, music and producing studio. The key above the timeline filters Film and TV. Click a repeat collaborator to see your shared projects in a side drawer; click anyone else to open their page and keep a breadcrumb trail.
+Follow the people who keep making movies together. Usual Suspects shows one person's career film by film: a contact-sheet timeline of their work, with lanes for co-stars, directors, writers, camera, music and producing studio. The key above the timeline filters Film and TV. Click a repeat collaborator to see your shared projects in a side drawer; click anyone else to open their page (browser back returns to the previous one).
 
 ## Run it
 ```
@@ -36,7 +36,7 @@ The proxy only forwards GET requests for `person/`, `movie/`, `tv/`, `search/per
 - TMDB requires attribution (text is in the footer). TODO: add their official logo per their guidelines.
 - Layout code: `src/grid.js`. Data shaping: `src/model.js`. API + cache: `src/tmdb.js`, `src/data.js`.
 - Demo data is hand-entered from memory.
-- Mobile (768px and narrower): one media block at the end of `src/styles.css` plus `src/sheet.js`. Full-bleed rules, a stacked profile hero, a vertical timeline grouped by decade, a Filters bottom sheet for the timeline key, and the drawers as bottom sheets. Desktop is unchanged.
+- Mobile (768px and narrower): one media block at the end of `src/styles.css` plus `src/sheet.js`. Full-bleed rules, a stacked profile hero, a vertical timeline grouped by decade (lean entries with Show more, a slim sticky overview scrubber), the Film/TV and Order controls inline, and the drawers as bottom sheets over a blurred page.
 
 ## Refreshing the homepage connections
 
