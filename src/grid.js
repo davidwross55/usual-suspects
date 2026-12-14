@@ -80,14 +80,10 @@ const TYPES = [
   ['tv', 'TV'],
 ];
 
-/* Mobile timeline entries, collapsed: how many of each lane to show, by the root's department ("top" = most
-   projects together with the root). Anything else is one "Show more" away. */
-const LEAN = {
-  Acting: { dir: 1, cast: 3 },
-  Directing: { cast: 3, dp: 1 },
-  other: { dir: 1, cast: 1 }, // writers, cinematographers and every other department
-};
-/* Mobile entries the reader expanded, per profile (kept across re-draws: pin, filters, resize). */
+/* Mobile timeline entries: every crew lane and the studio always show in full; the co-stars are lean, the top
+   CAST_LEAN by projects together with the root, and "Show more" under them lists the rest. */
+const CAST_LEAN = 3;
+/* Mobile entries whose co-stars the reader expanded, per profile (kept across re-draws: pin, filters, resize). */
 const openEntries = new Map();
 
 /*
@@ -219,7 +215,12 @@ export function stripFrame() {
   const cast = el('div', 'cc-col cc-cast');
   cast.append(el('h3', 'cc-sub lab', 'Cast'), el('div', 'cc-tiles'));
   body.append(crew, cast);
-  s.append(head, body);
+  /* Mobile only: opens the ranked collaborator list (draw() wires it). */
+  const all = el('button', 'cc-all mc-row');
+  all.type = 'button';
+  all.append(el('span', 'mc-link', 'View full list'), el('span', 'dr-arr', '→'));
+  all.hidden = true;
+  s.append(head, body, all);
   return s;
 }
 
@@ -242,6 +243,19 @@ function connectionLabel(profile, pid, vis) {
   if (roles.some((r) => /^as /.test(r || '') || r === 'Actor')) return (profile.people.get(pid) || {}).gender === 1 ? 'Actress' : 'Actor';
   const job = roles.find((r) => JOB_LABEL[r]);
   return job ? JOB_LABEL[job] : roles[0] || '';
+}
+/* The mobile collaborator list's role: the one they held on the most shared works (ties: Director, Actor, Writer,
+   Composer, Cinematographer, Editor), so a director's cameos don't make them an "Actor" there. */
+const ROLE_RANK = ['Director', 'Actor', 'Writer', 'Composer', 'Cinematographer', 'Editor'];
+function mainRole(profile, pid, vis) {
+  const n = new Map();
+  (profile.byPerson.get(pid) || []).filter((a) => vis.has(a.wid)).forEach((a) => {
+    const labels = new Set((a.roles || [a.role]).map((r) => (/^as /.test(r || '') || r === 'Actor' ? 'Actor' : JOB_LABEL[r])).filter(Boolean));
+    labels.forEach((l) => n.set(l, (n.get(l) || 0) + 1));
+  });
+  const best = [...n].sort((x, y) => y[1] - x[1] || ROLE_RANK.indexOf(x[0]) - ROLE_RANK.indexOf(y[0]))[0];
+  if (!best) return connectionLabel(profile, pid, vis);
+  return best[0] === 'Actor' && (profile.people.get(pid) || {}).gender === 1 ? 'Actress' : best[0];
 }
 const firstName = (n) => String(n || '').split(/\s+/)[0];
 
@@ -454,13 +468,13 @@ export function draw(ui, profile, opts) {
 
   /* Mobile: the same columns, people and callbacks as a vertical list grouped by decade (by tens of ranks in the
      Popularity order), with a sticky group label. Each entry: poster, type and year, title, the root's role, then one
-     label | value grid for its people. Collapsed, an entry is lean by the root's role (LEAN); "Show more" under the
-     co-stars expands it in place to the full credits (co-stars up to RULES.castExpanded, every crew lane, studio). */
+     label | value grid for its people: co-stars (lean: the top CAST_LEAN, "Show more" expands them in place up to
+     RULES.castExpanded), then every crew lane in full and the studio. A lane holding only the root is empty (the
+     root is never in a lane), so its row is hidden: no "Directed by" on a director's own films. */
   const studioN = small && cols.some((c) => c.first && c.w.studio) ? studioCounts(profile.works) : null;
   if (!openEntries.has(profile.id)) openEntries.set(profile.id, new Set());
   const opened = openEntries.get(profile.id);
   const entryKey = (c) => c.w.id + (c.season ? ':' + c.season.n : '');
-  const lean = LEAN[profile.dept] || (isActor ? LEAN.Acting : LEAN.other);
   /* "top" = most projects together with the root (the badge number); ties keep billing / credit order */
   const top = (list, n) =>
     list
@@ -493,9 +507,9 @@ export function draw(ui, profile, opts) {
       dp: L.dp || [],
       mu: L.mu || [],
     };
-    const shown = open ? full : Object.fromEntries(Object.keys(full).map((k) => [k, top(full[k], lean[k] || 0)]));
+    const shown = { ...full, cast: open ? full.cast : top(full.cast, CAST_LEAN) };
     const studio = c.first && c.w.studio ? c.w.studio : null;
-    const hidden = Object.keys(full).some((k) => full[k].length > shown[k].length) || (!open && !!studio);
+    const hidden = full.cast.length > shown.cast.length;
     const rows = el('div', 'ml-rows');
     const rowOf = (label, value) => {
       rows.append(el('div', 'ml-l lab', label), value);
@@ -528,17 +542,12 @@ export function draw(ui, profile, opts) {
       shown[lane].forEach((p) => v.append(crewLink(p, c.w.id, lane)));
       rowOf(label, v);
     });
-    if (open && studio) {
+    if (studio) {
       const co = el('div', 'co', studio.name);
       co.append(el('span', 'con', String(studioN.get(studio.name) || 1)));
       const v = el('div', 'ml-v');
       v.append(co);
       rowOf('Produced by', v);
-    }
-    if (more && !shown.cast.length) {
-      const v = el('div', 'ml-v');
-      v.append(more);
-      rowOf('', v);
     }
     if (rows.childNodes.length) e.append(rows);
     return e;
@@ -626,7 +635,7 @@ export function draw(ui, profile, opts) {
 
   /* ---- drawer ---- */
   /* Connections: every ringed collaborator, ranked by projects together. The stepper walks this list and wraps. */
-  const ranked = pin ? rankedConnections(profile, vis) : [];
+  const ranked = pin || small ? rankedConnections(profile, vis) : [];
   const at = pin ? ranked.findIndex((p) => p.id === pin.pid) : -1;
   const step =
     ranked.length > 1 || (ranked.length === 1 && at < 0)
@@ -636,7 +645,15 @@ export function draw(ui, profile, opts) {
           onPin({ pid: p.id, label: connectionLabel(profile, p.id, vis), origin: 'step' }, d > 0 ? '.dr-next' : '.dr-prev');
         }
       : null;
-  if (pin) renderDrawer(drawer, profile, pin, groups, { onClose, href, step, rank: at + 1, total: ranked.length });
+  const labelOf = (pid) => (small ? mainRole(profile, pid, vis) : connectionLabel(profile, pid, vis));
+  if (pin && small) renderCollabList(drawer, profile, pin, ranked, { projects, labelOf, onPin, onClose, href, step });
+  else if (pin) renderDrawer(drawer, profile, pin, groups, { onClose, href, step, rank: at + 1, total: ranked.length });
+  /* Mobile: "View full list" under the tiles opens the list at #1. */
+  const all = strip.querySelector('.cc-all');
+  if (all) {
+    all.hidden = !small || !ranked.length;
+    all.onclick = () => ranked.length && onPin({ pid: ranked[0].id, label: labelOf(ranked[0].id), origin: 'all' }, '.cl-open .cl-tog');
+  }
 
   /* ---- overview: a CSS grid of N equal tracks (repeat(N, minmax(0, 1fr)), 2px gaps), so squares are equidistant by
      construction and nothing has a fixed width. Row 1 squares (amber = shared with the pinned person), row 2 labels
@@ -684,16 +701,17 @@ export function draw(ui, profile, opts) {
     ov.append(ovRange);
   }
 
-  /* Mobile: once the full overview scrolls away, a slim one-row scrubber stays fixed at the top (safe-area aware): the
-     same squares as thin segments and a marker under the entries on screen; tap or drag to jump. The decade label
-     sticks right under it (CSS: top = its height). */
+  /* Mobile: once the full overview scrolls away, a slim scrubber stays fixed at the top (safe-area aware): the
+     OVERVIEW eyebrow, the same squares as thin segments, a marker under the entries on screen and, under the marker,
+     the first year (Chronological) or rank (Popularity) of that range, clamped to the screen. Tap or drag to jump.
+     The decade label sticks right under it (CSS: top = --slim, the strip's height). */
   const band = ov.closest('.ovb');
   let slim = band && band.querySelector('.ovs');
   if (small && band && !slim) {
     slim = el('div', 'ovs');
     slim.setAttribute('aria-hidden', 'true');
     const inner = el('div', 'ovs-in');
-    inner.append(el('div', 'ovs-t'), el('div', 'ovs-m'));
+    inner.append(el('div', 'lab ovs-e', 'Overview'), el('div', 'ovs-t'), el('div', 'ovs-m'), el('div', 'ovs-l'));
     slim.append(inner);
     band.append(slim);
   }
@@ -761,6 +779,10 @@ export function draw(ui, profile, opts) {
       const m = slim.querySelector('.ovs-m');
       m.style.left = (x / N) * 100 + '%';
       m.style.width = (v / N) * 100 + '%';
+      const lab = slim.querySelector('.ovs-l');
+      lab.textContent = order === 'pop' ? '#' + (x + 1) : String(Math.min(...cols.slice(x, x + v).map((c) => Math.floor(c.d))));
+      const tw = slim.querySelector('.ovs-in').clientWidth;
+      lab.style.left = Math.max(0, Math.min((x / N) * tw, tw - lab.offsetWidth)) + 'px';
       segs.forEach((q, i) => q.classList.toggle('out', i < x || i >= x + v));
     }
     const pitch = '(100% + ' + GAP + 'px) / ' + N;
@@ -913,7 +935,152 @@ function drawerSkeleton() {
   return r;
 }
 
+/* The projects a collaborator shares with the root, one row each: a film by its own title (sequels separate), a series
+   once with its season range. The collection shows only as a secondary tag, and only when 2+ shared films are in the
+   same collection. Used by the desktop drawer and the mobile collaborator list. */
+function projectRows(profile, name, groups) {
+  const rootFirst = firstName(profile.name);
+  const theirFirst = firstName(name);
+  const perCollection = new Map();
+  groups.forEach((g) => g.collection && perCollection.set(g.collection.id, (perCollection.get(g.collection.id) || 0) + 1));
+  return groups.map((g) => {
+    const a0 = g.apps[0];
+    const w = a0.work;
+    const kind = w.kind === 'tv' ? 'TV' : 'Film';
+    const many = g.isCollection && g.apps.length > 1 ? ' · ' + g.apps.length + ' films' : '';
+    const nums = (w.seasons || []).map((x) => x.n).filter(Boolean);
+    const seasons = nums.length > 1 ? ' · Seasons ' + Math.min(...nums) + '–' + Math.max(...nums) : nums.length ? ' · Season ' + nums[0] : '';
+    const coll = !g.isCollection && g.collection && perCollection.get(g.collection.id) > 1 ? 'Part of ' + collectionLabel(g.collection.name) + ' collection' : null;
+    const theirs = (a0.roles && a0.roles.length ? a0.roles : [a0.role]).filter(Boolean).join(' · ');
+    return drawerRow(w, kind + ' · ' + span(g.first, g.last) + many + seasons, g.name, coll, [w.role && rootFirst + ': ' + w.role, theirs && theirFirst + ': ' + theirs]);
+  });
+}
+
+/*
+ * Mobile collaborator list (the profile's bottom sheet). One ranked list of the root's collaborators (2+ projects
+ * together, rankedConnections), as an accordion: the selected person's row is open and shows the projects they
+ * share with the root; opening another closes it; the open row's chevron closes it (nobody selected, the sheet stays).
+ * Header: "{Name}'s Top Collaborators" in the section subhead style, ×, drag handle. Bottom bar: Previous, position,
+ * Next (the stepper, now the main controls). LIST_STEP rows at first, LIST_STEP more per tap, at most LIST_MAX; the
+ * selected person is always shown, even ranked lower.
+ */
+const LIST_STEP = 25;
+const LIST_MAX = 100;
+const listShown = new Map(); // profile id -> rows shown
+function renderCollabList(dr, profile, pin, ranked, { projects, labelOf, onPin, onClose, href, step }) {
+  const prev = dr.dataset.mode === 'list' ? dr.querySelector('.cl-list') : null;
+  const prevTop = prev ? prev.scrollTop : 0;
+  const prevSel = dr.dataset.sel || '';
+  dr.dataset.mode = 'list';
+  dr.dataset.pid = 'list';
+  dr.dataset.sel = String(pin.pid ?? '');
+  dr.onkeydown = (e) => {
+    if (!step || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    e.preventDefault();
+    step(e.key === 'ArrowRight' ? 1 : -1);
+  };
+  const at = ranked.findIndex((p) => p.id === pin.pid);
+  const want = Math.max(listShown.get(profile.id) || LIST_STEP, at + 1);
+  const n = Math.min(ranked.length, Math.max(at + 1, Math.min(want, LIST_MAX)));
+
+  const head = el('div', 'dr-head cl-head');
+  const grab = el('div', 'sheet-grab');
+  grab.setAttribute('aria-hidden', 'true');
+  const title = el('h2', 'sec-h cl-title', profile.name + '’s Top Collaborators');
+  title.id = 'cl-title';
+  const x = el('button', 'dr-x dr-cell', '×');
+  x.type = 'button';
+  x.setAttribute('aria-label', 'Close top collaborators');
+  x.onclick = onClose;
+  head.append(grab, title, x);
+  dragToClose(head, dr, onClose);
+
+  const body = el('div', 'dr-body cl-list');
+  ranked.slice(0, n).forEach((p, i) => {
+    const info = profile.people.get(p.id) || {};
+    const sub = labelOf(p.id) + ' · ' + span(p.first, p.last);
+    const rank = el('span', 'cl-rank', String(i + 1));
+    const face = avatar(p.name, info.photo, 40);
+    const cnt = el('span', 'cl-n', String(p.projects));
+    const chev = el('span', 'cl-chev');
+    chev.innerHTML = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+    if (p.id !== pin.pid) {
+      const b = el('button', 'cl-row');
+      b.type = 'button';
+      b.dataset.pid = String(p.id);
+      b.setAttribute('aria-expanded', 'false');
+      b.setAttribute('aria-label', (i + 1) + '. ' + p.name + ', ' + sub + ', ' + p.projects + ' projects together. Show shared projects');
+      const t = el('span', 'cl-t');
+      t.append(el('span', 'cl-name', p.name), el('span', 'cl-sub', sub));
+      b.append(rank, face, t, cnt, chev);
+      b.onclick = () => onPin({ pid: p.id, label: labelOf(p.id), origin: 'list' }, '.cl-open .cl-tog');
+      body.append(b);
+      return;
+    }
+    const item = el('div', 'cl-open');
+    const oh = el('div', 'cl-row cl-ohead');
+    const t = el('span', 'cl-t');
+    /* the name (and its arrow) opens their profile: one 44px link */
+    const link = el('a', 'cl-link mc-row');
+    link.href = href(p.id);
+    link.setAttribute('aria-label', 'Open ' + p.name + '’s profile');
+    const arr = el('span', 'cl-arr', '↗');
+    arr.setAttribute('aria-hidden', 'true');
+    link.append(el('span', 'mc-link cl-name', p.name), arr);
+    t.append(link, el('span', 'cl-sub', sub));
+    const tog = el('button', 'cl-tog');
+    tog.type = 'button';
+    tog.setAttribute('aria-expanded', 'true');
+    tog.setAttribute('aria-label', 'Hide shared projects with ' + p.name);
+    tog.append(cnt, chev);
+    tog.onclick = () => onPin({ pid: null, label: '', origin: 'list' }, '.cl-row[data-pid="' + p.id + '"]');
+    oh.append(rank, face, t, tog);
+    const groups = projects(p.id);
+    const sum = el('div', 'dr-sum cl-sum', 'Together in ' + groups.length + (groups.length === 1 ? ' project' : ' projects') + ' · ' + span(p.first, p.last));
+    item.append(oh, sum, ...projectRows(profile, p.name, groups));
+    body.append(item);
+  });
+  if (n < Math.min(ranked.length, LIST_MAX)) {
+    const more = el('div', 'cl-more');
+    const b = el('button', 'kc lab cl-more-b', 'Show ' + Math.min(LIST_STEP, Math.min(ranked.length, LIST_MAX) - n) + ' more');
+    b.type = 'button';
+    b.onclick = () => {
+      listShown.set(profile.id, n + LIST_STEP);
+      renderCollabList(dr, profile, pin, ranked, { projects, labelOf, onPin, onClose, href, step });
+      const next = dr.querySelectorAll('.cl-list > *')[n];
+      if (next) (next.matches('button') ? next : next.querySelector('a, button')).focus({ preventScroll: true });
+    };
+    more.append(b);
+    body.append(more);
+  } else if (ranked.length > n) {
+    body.append(el('div', 'cl-note', 'Top ' + n + ' of ' + ranked.length + ' collaborators'));
+  }
+  if (!ranked.length) body.append(el('div', 'dr-err', 'No one has worked with ' + profile.name + ' on 2+ projects in this view.'));
+
+  /* Bottom bar: the stepper (the sheet's main controls), 48px buttons above the safe area. */
+  const bar = el('div', 'cl-bar');
+  const stepBtn = (cls, txt, label, d) => {
+    const b = el('button', 'cl-step lab ' + cls, txt);
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    if (step) b.onclick = () => step(d);
+    else b.disabled = true;
+    return b;
+  };
+  const pos = el('div', 'cl-pos', at >= 0 ? (at + 1) + ' of ' + ranked.length : ranked.length + (ranked.length === 1 ? ' collaborator' : ' collaborators'));
+  pos.setAttribute('aria-live', 'polite');
+  bar.append(stepBtn('cl-prev dr-prev', '‹ Previous', 'Previous collaborator', -1), pos, stepBtn('cl-next dr-next', 'Next ›', 'Next collaborator', 1));
+
+  dr.setAttribute('aria-labelledby', 'cl-title');
+  dr.replaceChildren(head, body, bar);
+  /* Keep the reader's place; a newly selected row scrolls to the top of the list (its head then sticks there). */
+  const open = body.querySelector('.cl-open');
+  if (open && dr.dataset.sel !== prevSel) body.scrollTop = open.offsetTop;
+  else body.scrollTop = prevTop;
+}
+
 function renderDrawer(dr, profile, pin, groups, { onClose, href, step, rank, total }) {
+  delete dr.dataset.mode;
   const info = profile.people.get(pin.pid) || {};
   const name = info.name || '';
   const { head, body, swap } = drawerFrame(dr, String(pin.pid), { onClose, step, rank, total, noun: 'Connection' });
@@ -935,23 +1102,7 @@ function renderDrawer(dr, profile, pin, groups, { onClose, href, step, rank, tot
   if (rank) t.append(el('div', 'dr-rank', 'Connection ' + rank + ' of ' + total + ' · ranked by projects together'));
   who.append(av, t);
 
-  const rootFirst = firstName(profile.name);
-  const theirFirst = firstName(name);
-  /* One row per project: a film by its own title (sequels separate), a series once with its season range.
-     The collection shows only as a secondary tag, and only when 2+ shared films are in the same collection. */
-  const perCollection = new Map();
-  groups.forEach((g) => g.collection && perCollection.set(g.collection.id, (perCollection.get(g.collection.id) || 0) + 1));
-  groups.forEach((g) => {
-    const a0 = g.apps[0];
-    const w = a0.work;
-    const kind = w.kind === 'tv' ? 'TV' : 'Film';
-    const many = g.isCollection && g.apps.length > 1 ? ' · ' + g.apps.length + ' films' : '';
-    const nums = (w.seasons || []).map((x) => x.n).filter(Boolean);
-    const seasons = nums.length > 1 ? ' · Seasons ' + Math.min(...nums) + '–' + Math.max(...nums) : nums.length ? ' · Season ' + nums[0] : '';
-    const coll = !g.isCollection && g.collection && perCollection.get(g.collection.id) > 1 ? 'Part of ' + collectionLabel(g.collection.name) + ' collection' : null;
-    const theirs = (a0.roles && a0.roles.length ? a0.roles : [a0.role]).filter(Boolean).join(' · ');
-    body.append(drawerRow(w, kind + ' · ' + span(g.first, g.last) + many + seasons, g.name, coll, [w.role && rootFirst + ': ' + w.role, theirs && theirFirst + ': ' + theirs]));
-  });
+  body.append(...projectRows(profile, name, groups));
 
   const foot = el('a', 'dr-foot mc-row');
   foot.href = href(pin.pid);

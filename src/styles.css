@@ -512,6 +512,7 @@ button.cct[aria-pressed='true'] { background: var(--pin-bg); outline: 1px solid 
 .sec-h { margin: 0; font: var(--heading-section); letter-spacing: var(--heading-section-tracking); text-transform: none; color: var(--text); }
 /* Top collaborators: a group (or the section) with nobody in it is not drawn. */
 .cc[hidden], .cc-col[hidden] { display: none; }
+.cc-all[hidden] { display: none; }
 /* Drawers: the person block (pair block) stays put; only the project list scrolls (all breakpoints). */
 .dr-who, .dr-pairbox { flex: none; }
 
@@ -525,12 +526,12 @@ button.cct[aria-pressed='true'] { background: var(--pin-bg); outline: 1px solid 
  *      list grouped by decade with lean entries.
  *   E. Drawers are bottom sheets over a dimmed, blurred page.
  * ========================================================================================================== */
-.qrail { display: contents; }
+.qrail, .qrow { display: contents; }
 .sheet-grab, .sheet-scrim, .ovs { display: none; }
 html.sheet-lock, html.sheet-lock body { overflow: hidden; overscroll-behavior: none; }
 
 @media (max-width: 768px) {
-  :root { --gx: max(20px, env(safe-area-inset-left), env(safe-area-inset-right)); --slim: calc(44px + env(safe-area-inset-top)); }
+  :root { --gx: max(20px, env(safe-area-inset-left), env(safe-area-inset-right)); --slim: calc(64px + env(safe-area-inset-top)); }
 
   /* A. full bleed */
   .page { padding: 0; }
@@ -553,12 +554,13 @@ html.sheet-lock, html.sheet-lock body { overflow: hidden; overscroll-behavior: n
   .quick { display: block; padding: 0; }
   .ql { display: block; margin: 0 0 10px; padding: 0 var(--gx); }
   .qrail {
-    display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, auto); grid-auto-columns: max-content; gap: 8px;
+    display: flex; flex-direction: column; gap: 8px;
     overflow-x: auto; padding: 0 var(--gx); scrollbar-width: none; overscroll-behavior-x: contain;
     -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
     mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
   }
   .qrail.at-end { -webkit-mask-image: none; mask-image: none; }
+  .qrow { display: flex; gap: 8px; width: max-content; } /* each chip as wide as its label; rows end where they end */
   .qrail::-webkit-scrollbar { display: none; }
   .qb { display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap; }
   .feat-h { padding: 0 var(--gx); }
@@ -630,13 +632,16 @@ html.sheet-lock, html.sheet-lock body { overflow: hidden; overscroll-behavior: n
   }
   .ovs.on { transform: none; visibility: visible; transition: transform 150ms ease; }
   .ovs[hidden] { display: none; }
-  .ovs-in { position: relative; height: 43px; }
-  .ovs-t { position: absolute; left: 0; right: 0; top: 14px; height: 8px; display: flex; gap: 1px; }
+  /* 63px + the 1px rule: OVERVIEW eyebrow, the segments, the marker, then the label under the marker */
+  .ovs-in { position: relative; height: 63px; }
+  .ovs-e { position: absolute; left: 0; top: 8px; color: var(--muted); }
+  .ovs-t { position: absolute; left: 0; right: 0; top: 30px; height: 8px; display: flex; gap: 1px; }
   .ovs-t i { flex: 1; min-width: 0; background: var(--film); }
   .ovs-t i.tv { background: var(--tv); }
   .ovs-t i.acc { background: var(--accent); }
   .ovs-t i.out:not(.acc) { opacity: .4; }
-  .ovs-m { position: absolute; top: 26px; height: 2px; min-width: 4px; background: var(--text); }
+  .ovs-m { position: absolute; top: 41px; height: 2px; min-width: 4px; background: var(--text); }
+  .ovs-l { position: absolute; top: 47px; font: 10px/12px var(--mono); letter-spacing: .06em; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .sc { overflow: visible; } /* the list scrolls with the page, so the group labels can stick */
   .ml-h { position: sticky; top: var(--slim); z-index: 2; margin: 0; height: 44px; display: flex; align-items: center; padding: 0 var(--gx); background: var(--bg); border-bottom: 1px solid var(--line); color: var(--muted); }
   .ml-e { padding: 20px var(--gx); border-bottom: 1px solid var(--line); scroll-margin-top: calc(var(--slim) + 44px); }
@@ -672,6 +677,38 @@ html.sheet-lock, html.sheet-lock body { overflow: hidden; overscroll-behavior: n
   .dr-body { overscroll-behavior: contain; }
   .dr-who, .dr-pairbox, .dr-row, .dr-err { padding-left: var(--gx); padding-right: var(--gx); }
   .dr-foot { padding: 0 var(--gx); }
+  /* "View full list" under the collaborator tiles */
+  .cc-all { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 52px; padding: 0 var(--gx); background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; color: var(--text); font: 500 16px/1.2 var(--sans); text-align: left; cursor: pointer; }
+  .cc-all .dr-arr { color: var(--film); }
+  /* The collaborator list sheet: title header (sticky), ranked accordion, the stepper as a bottom bar */
+  .cl-head { height: auto; min-height: 64px; align-items: stretch; }
+  .cl-head .cl-title { flex: 1; min-width: 0; display: flex; align-items: center; padding: 14px var(--gx); white-space: normal; color: var(--text); }
+  .cl-head .dr-x { width: 56px; height: auto; flex: none; }
+  .cl-list { position: relative; }
+  .cl-row { display: grid; grid-template-columns: 24px 40px minmax(0, 1fr) auto auto; align-items: center; column-gap: 12px; width: 100%; min-height: 72px; padding: 12px var(--gx); background: var(--bg); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--text); font: inherit; text-align: left; }
+  button.cl-row { cursor: pointer; }
+  .cl-rank { font: 12px/1 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums; }
+  .cl-t { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .cl-name { font-size: 17px; font-weight: 500; line-height: 1.2; letter-spacing: -.02em; }
+  .cl-sub { font: 10px/1.4 var(--mono); letter-spacing: .06em; color: var(--muted); }
+  .cl-n { font: 20px/1 var(--mono); letter-spacing: -.04em; color: var(--film); font-variant-numeric: tabular-nums; }
+  .cl-chev { display: flex; color: var(--muted); }
+  .cl-open { border-bottom: 1px solid var(--line); }
+  .cl-ohead { grid-template-columns: 24px 40px minmax(0, 1fr) auto; position: sticky; top: 0; z-index: 1; background: linear-gradient(var(--pin-bg), var(--pin-bg)), var(--bg); box-shadow: inset 0 -1px var(--film); border-bottom: 0; }
+  .cl-ohead .cl-t { gap: 0; }
+  .cl-ohead .cl-chev svg { transform: rotate(180deg); }
+  .cl-link { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; align-self: flex-start; color: var(--text); text-decoration: none; }
+  .cl-arr { color: var(--film); font-size: 16px; }
+  .cl-tog { display: inline-flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 44px; min-height: 44px; padding: 0; background: none; border: 0; border-radius: 0; color: inherit; cursor: pointer; }
+  .cl-sum { padding: 14px var(--gx) 0; }
+  .cl-more { display: flex; justify-content: center; padding: 16px var(--gx); }
+  .cl-more-b { min-height: 44px; }
+  .cl-note { padding: 16px var(--gx); font: 10px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+  .cl-bar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px var(--gx) calc(10px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line-strong); }
+  .cl-step { min-height: 48px; padding: 0 12px; background: none; border: 1px solid var(--line-strong); border-radius: 0; color: var(--text); font-size: 18px; cursor: pointer; }
+  .cl-next { border-color: var(--film); }
+  .cl-step:disabled { color: var(--dim); border-color: var(--line); cursor: default; }
+  .cl-pos { min-width: 116px; font: 12px/1 var(--mono); color: var(--muted); text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .sheet-grab { display: block; position: absolute; top: -9px; left: 50%; width: 36px; height: 4px; margin-left: -18px; background: var(--line-strong); pointer-events: none; }
   .sheet-scrim { display: block; position: fixed; inset: 0; z-index: 24; background: rgb(0 0 0 / .6); opacity: 0; pointer-events: none; transition: opacity 240ms ease; }
   .sheet-scrim.on { opacity: 1; pointer-events: auto; }

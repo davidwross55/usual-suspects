@@ -400,12 +400,18 @@ function landing(params = new URLSearchParams()) {
   const { box, input } = searchBox('big');
   const q = el('div', 'quick');
   q.append(el('span', 'ql', 'Try'));
-  /* The chips sit in a rail: display: contents on desktop (unchanged), a two-row sideways scroller on phones. */
+  /* The chips sit in a rail of two rows (first half, second half): display: contents on desktop (unchanged), a
+     sideways scroller on phones where each chip is as wide as its label and the rows end where they end. */
   const rail = el('div', 'qrail');
-  TRY.forEach((p) => {
-    const a = el('a', 'qb', p.name);
-    a.href = '#/p/' + p.id;
-    rail.append(a);
+  const half = Math.ceil(TRY.length / 2);
+  [TRY.slice(0, half), TRY.slice(half)].forEach((group) => {
+    const r = el('div', 'qrow');
+    group.forEach((p) => {
+      const a = el('a', 'qb', p.name);
+      a.href = '#/p/' + p.id;
+      r.append(a);
+    });
+    rail.append(r);
   });
   const railEnd = () => rail.classList.toggle('at-end', rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 1);
   rail.addEventListener('scroll', railEnd, { passive: true });
@@ -892,6 +898,7 @@ async function profilePage(id) {
 
   /* Pinned collaborator: { pid, label, origin: 'strip' | 'grid', wid }. One at a time. */
   let pin = null;
+  let opener = null; // the pin that opened the drawer / sheet, for focus on close (the mobile list re-pins inside)
   let view = null;
 
   /* Drawer geometry: full viewport height (top 0, bottom 0 in CSS). Left edge on the Crew/Cast line (x = 880 inside
@@ -914,6 +921,7 @@ async function profilePage(id) {
   }
   function returnFocus(p) {
     const t =
+      (p.origin === 'all' && strip.querySelector('.cc-all')) ||
       (p.origin === 'strip' && strip.querySelector('.cct[data-pid="' + p.pid + '"]')) ||
       sc.querySelector('.pp[data-pid="' + p.pid + '"]' + (p.wid ? '[data-wid="' + p.wid + '"]' : '')) ||
       strip.querySelector('.cct[data-pid="' + p.pid + '"]');
@@ -921,13 +929,15 @@ async function profilePage(id) {
   }
   function closePin() {
     if (!pin) return;
-    const was = pin;
+    const was = opener || pin;
     pin = null;
+    opener = null;
     render();
     returnFocus(was);
   }
   function setPin(p, focusSel) {
     if (pin && pin.pid === p.pid) return focusSel ? null : closePin();
+    if (!pin) opener = p;
     pin = p;
     render(true);
     (drawer.querySelector(focusSel || '.dr-x') || drawer.querySelector('.dr-x')).focus({ preventScroll: true });
@@ -947,6 +957,8 @@ async function profilePage(id) {
   }
   function hideDrawer() {
     sheetMode(drawer, false);
+    delete drawer.dataset.mode; // the mobile list starts fresh (scroll, selection) next time it opens
+    delete drawer.dataset.sel;
     if (drawer.hidden) return;
     drawer.classList.remove('open');
     const done = () => {
@@ -999,6 +1011,7 @@ async function profilePage(id) {
   /* Crossing the mobile breakpoint swaps the timeline between the grid and the vertical list. */
   const onMode = () => {
     if (my !== state.token) return mobile.removeEventListener('change', onMode);
+    if (pin && pin.pid == null) pin = null; // the mobile list with nobody open has no desktop equivalent
     if (pin) placeDrawer();
     render();
   };
