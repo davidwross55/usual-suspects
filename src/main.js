@@ -5,6 +5,7 @@ import { search, getProfile, sharedProjects } from './data.js';
 import { img } from './tmdb.js';
 import { draw, hero, stripFrame, fitName, renderPairDrawer } from './grid.js';
 import { attachMenu, closeAllMenus } from './menu.js';
+import { mobile, lockScroll, scrim, resetSheets } from './sheet.js';
 import { TRY, TAGLINE, FEATURED } from './featured.js';
 import { PAIRINGS, rankPairs, pairSummary, connectionWindows, parseTopParams, applyChoice, connectorFor, countsFor, ALL_TIME } from './pairings.js';
 
@@ -18,6 +19,26 @@ let onEsc = null;
 /* The homepage's back/forward handler for its Top connections selects (null off the homepage). */
 let homeSync = null;
 let lastHash = null;
+/* Mobile: a drawer is a bottom sheet with a scrim behind it and the page scroll locked while it is open. */
+function sheetMode(dr, on, onTap) {
+  if (on && mobile.matches && !dr._sheet) {
+    dr._sheet = true;
+    lockScroll(true);
+    scrim(onTap);
+  } else if (!on && dr._sheet) {
+    dr._sheet = false;
+    lockScroll(false);
+    scrim(null);
+  }
+}
+/* Mobile drawers are placed by CSS (full width, from the bottom); desktop by the grid lines. Returns true on mobile. */
+function mobilePlace(dr) {
+  if (!mobile.matches) return false;
+  dr.style.left = '';
+  dr.style.width = '';
+  dr.style.removeProperty('--dr-head');
+  return true;
+}
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && onEsc) onEsc(e);
 });
@@ -561,6 +582,8 @@ function landing(params = new URLSearchParams()) {
   }
   function placePair() {
     if (drawer.hidden) return;
+    if (mobilePlace(drawer)) return sheetMode(drawer, true, () => closePair(true));
+    sheetMode(drawer, false);
     const f = frame.getBoundingClientRect();
     const inner = f.left + 1;
     const right = f.right - 1;
@@ -635,6 +658,7 @@ function landing(params = new URLSearchParams()) {
     const origin = dOpen.origin;
     dOpen = null;
     onEsc = null;
+    sheetMode(drawer, false);
     document.removeEventListener('mousedown', outsidePair, true);
     drawer.classList.remove('open');
     const done = () => {
@@ -673,7 +697,7 @@ function landing(params = new URLSearchParams()) {
   const { top, bottom } = splitFrame(frame);
   top.append(nav, main);
   bottom.append(topBand, footer());
-  input.focus();
+  if (!mobile.matches) input.focus(); // phones would open the keyboard over the page
 }
 
 /* ---------- profile ---------- */
@@ -799,6 +823,8 @@ async function profilePage(id) {
      bottom line meets the nav band's bottom line. */
   function placeDrawer() {
     if (drawer.hidden) return; // geometry only matters while mounted
+    if (mobilePlace(drawer)) return sheetMode(drawer, !!pin, () => closePin());
+    sheetMode(drawer, false);
     const f = frame.getBoundingClientRect();
     const inner = f.left + 1;
     const right = f.right - 1;
@@ -844,6 +870,7 @@ async function profilePage(id) {
     drawer.classList.add('open');
   }
   function hideDrawer() {
+    sheetMode(drawer, false);
     if (drawer.hidden) return;
     drawer.classList.remove('open');
     const done = () => {
@@ -882,11 +909,38 @@ async function profilePage(id) {
         state.show[t] = !state.show[t];
         render();
       },
+      /* mobile Filters sheet and chips: types and order at once; focus stays on the Filters button */
+      onFilters: ({ film, tv, order }) => {
+        state.show.film = film;
+        state.show.tv = tv;
+        if (order !== state.order) {
+          state.order = order;
+          history.replaceState(null, '', href(profile.id));
+        }
+        render();
+        const fb = key.querySelector('.mk-filters');
+        if (fb) fb.focus({ preventScroll: true });
+      },
       onOpen: (pid) => go(pid),
     });
   }
   render();
-  window.onresize = () => render();
+  /* Re-draw on width changes only: on phones the URL bar showing or hiding changes the height on every scroll. */
+  let lastW = innerWidth;
+  window.onresize = () => {
+    if (innerWidth === lastW) return;
+    lastW = innerWidth;
+    render();
+  };
+  /* Crossing the mobile breakpoint swaps the timeline between the grid and the vertical list. */
+  const onMode = () => {
+    if (my !== state.token) return mobile.removeEventListener('change', onMode);
+    if (pin) placeDrawer();
+    render();
+  };
+  mobile.addEventListener('change', onMode);
+  /* Mobile: the list scrolls with the page, so the overview's frame follows the window. */
+  window.onscroll = () => mobile.matches && view && view.updVp();
 }
 
 /* ---------- router ---------- */
@@ -901,6 +955,7 @@ function route() {
   homeSync = null;
   onEsc = null;
   window.onscroll = null;
+  resetSheets();
   if (m) {
     state.order = new URLSearchParams(m[2] || '').get('order') === 'pop' ? 'pop' : 'chrono';
     profilePage(decodeURIComponent(m[1]));

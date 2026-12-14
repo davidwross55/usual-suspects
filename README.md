@@ -36,6 +36,7 @@ The proxy only forwards GET requests for `person/`, `movie/`, `tv/`, `search/per
 - TMDB requires attribution (text is in the footer). TODO: add their official logo per their guidelines.
 - Layout code: `src/grid.js`. Data shaping: `src/model.js`. API + cache: `src/tmdb.js`, `src/data.js`.
 - Demo data is hand-entered from memory.
+- Mobile (768px and narrower): one media block at the end of `src/styles.css` plus `src/sheet.js`. Full-bleed rules, a stacked profile hero, a vertical timeline grouped by decade, a Filters bottom sheet for the timeline key, and the drawers as bottom sheets. Desktop is unchanged.
 
 ## Refreshing the homepage connections
 
