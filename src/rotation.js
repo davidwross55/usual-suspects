@@ -1,14 +1,16 @@
 /*
  * Daily Featured connections (homepage). Pure and DOM-free, tested in Node (test/featured.test.mjs).
  *
- * The three pairs for a day come from a seeded PRNG (mulberry32, seeded by a hash of the date string), so every
- * visitor sees the same three on the same day. The day is the America/New_York date (featuredDateKey), whatever the
- * visitor's own time zone. Rules, in order of priority:
+ * Each day shows 3 pool pairs: 2 tagged buzz, then 1 tagged classic, in that order. A seeded PRNG (mulberry32, seeded
+ * by a hash of the date string) shuffles each tag's pairs, so every visitor sees the same three on the same day; the
+ * day is the America/New_York date (featuredDateKey), whatever the visitor's own time zone. Within a tag the pick is
+ * uniform (the pool is curated, so no weighting); the first shuffled pairs that fit win. Rules:
  *   1. no person twice among the three;
  *   2. none of yesterday's three pairs;
- *   3. at least two different role pairings (pool `kind`), when the pool allows it.
- * A pin for the day takes the first slot. Within those rules the pick is uniform over the pool (a seeded shuffle,
- * then the first pairs that fit).
+ *   3. if fewer than 2 buzz pairs fit after rules 1-2 (a tiny buzz pool, or pins), the empty buzz slots are filled
+ *      from classic pairs, then the classic slot as usual. With the Dec 2026 pool (14 buzz) this cannot happen; the
+ *      tests exercise it with a cut-down pool. Rule 2 is dropped only if the whole pool can't fill the day.
+ * A pin for the day takes the first slot (whatever its tag); the other two follow the usual order around it.
  *
  * "Yesterday's three" must be what was actually shown yesterday, which itself excluded the day before, so the
  * picks are a chain: each day is computed from ROTATION_EPOCH forward (a few hundred cheap steps per year). Changing
@@ -57,8 +59,11 @@ export function pinIndex(pool, pair) {
   return -1;
 }
 
+/* the slots of a day, in display order */
+export const FEATURED_SLOTS = ['buzz', 'buzz', 'classic'];
+
 /* one day's pool indices, given the indices to avoid (yesterday's) */
-function dayPick(key, pool, n, pins, avoid) {
+function dayPick(key, pool, pins, avoid) {
   const rnd = mulberry32(seedOf(key));
   const order = pool.map((_, i) => i);
   for (let i = order.length - 1; i > 0; i--) {
@@ -67,37 +72,46 @@ function dayPick(key, pool, n, pins, avoid) {
   }
   const pin = pins.find((p) => p.date === key);
   const first = pin ? pinIndex(pool, pin.pair) : -1;
-  const kinds = new Set(pool.map((p) => p.kind));
   const ids = (i) => [pool[i].a.id, pool[i].b.id];
-  /* fill around the pin; relax the softer rules only if the pool can't meet them */
-  const fill = (useAvoid, useKinds) => {
+  const fill = (useAvoid) => {
     const out = first >= 0 ? [first] : [];
-    for (const i of order) {
-      if (out.length >= n) break;
-      if (out.includes(i)) continue;
-      if (useAvoid && avoid.has(i)) continue;
-      const taken = new Set(out.flatMap(ids));
-      if (ids(i).some((id) => taken.has(id))) continue;
-      if (useKinds && kinds.size > 1 && out.length === n - 1 && n > 1 && out.every((o) => pool[o].kind === pool[i].kind)) continue;
+    const fits = (i) => !out.includes(i) && !(useAvoid && avoid.has(i)) && !ids(i).some((id) => out.some((o) => ids(o).includes(id)));
+    const take = (tag) => order.find((i) => pool[i].tag === tag && fits(i));
+    for (let s = out.length; s < FEATURED_SLOTS.length; s++) {
+      const tag = FEATURED_SLOTS[s];
+      /* a buzz slot falls back to classic; the classic slot to anything left */
+      let i = take(tag);
+      if (i === undefined && tag === 'buzz') i = take('classic');
+      if (i === undefined) i = order.find(fits);
+      if (i === undefined) return null;
       out.push(i);
     }
-    return out.length === Math.min(n, pool.length) ? out : null;
+    return out;
   };
-  return fill(true, true) || fill(true, false) || fill(false, false) || order.slice(0, n);
+  return fill(true) || fill(false) || order.slice(0, FEATURED_SLOTS.length);
 }
 
 /* The day's pairs (pool objects, in slot order). Same date in, same pairs out. */
-export function pickFeatured(dateKey, pool, n = 3, pins = []) {
-  return pickFeaturedIndices(dateKey, pool, n, pins).map((i) => pool[i]);
+export function pickFeatured(dateKey, pool, pins = []) {
+  return pickFeaturedIndices(dateKey, pool, pins).map((i) => pool[i]);
 }
-export function pickFeaturedIndices(dateKey, pool, n = 3, pins = []) {
+export function pickFeaturedIndices(dateKey, pool, pins = []) {
   if (!pool.length) return [];
   let day = dateKey < ROTATION_EPOCH ? dateKey : ROTATION_EPOCH;
   let avoid = new Set();
   for (;;) {
-    const pick = dayPick(day, pool, n, pins, avoid);
+    const pick = dayPick(day, pool, pins, avoid);
     if (day === dateKey) return pick;
     avoid = new Set(pick);
     day = addDays(day, 1);
   }
+}
+
+/* The day to show: today in New York, or (dev builds only: the caller passes import.meta.env.DEV) ?date=YYYY-MM-DD. */
+export function featuredDay(search, dev, now = new Date()) {
+  if (dev) {
+    const d = new URLSearchParams(search).get('date');
+    if (isDateKey(d)) return d;
+  }
+  return featuredDateKey(now);
 }

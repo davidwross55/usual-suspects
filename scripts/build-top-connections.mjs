@@ -3,7 +3,8 @@
  * Builds src/topConnections.json for the homepage: the "Top connections" table (every era x pairing) and the pairs
  * behind Featured connections (every FEATURED_POOL pair in src/featured.js). Run by hand when you want fresh numbers:
  *
- *   node scripts/build-top-connections.mjs
+ *   node scripts/build-top-connections.mjs                 counts only (keeps the stored buzz check)
+ *   node scripts/build-top-connections.mjs --refresh-buzz  counts, plus the Featured buzz check (below)
  *
  * Token: TMDB_TOKEN from the environment, else VITE_TMDB_TOKEN from .env (Read Access Token or v3 key). Never printed.
  *
@@ -20,12 +21,18 @@
  * - Stored: the union of the top PER_WINDOW pairs of every era x pairing (the page shows at most 20, so its top 20 is
  *   exact) plus every Featured pool pair, each with its films as [year, collectionId or 0, pairing bits] and r, each
  *   person's usual role; and the full counts per era x pairing. The page computes every number from these.
+ * - --refresh-buzz: also fetches the seeds' films from the last 24 months and next 6 (any vote count; they are left
+ *   out of every count), keeps each film's top-5 billing and directors, and applies the Featured pool rules
+ *   (scripts/featured-rules.mjs) to every pool pair and to every pair with a seed. Writes the buzz set to `buzz` in
+ *   the data file and prints which pairs entered or left it since the last check, and where it disagrees with the
+ *   pool's hand-set tags. The tags in src/featured.js are not changed.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RULES } from '../src/config.js';
 import { FEATURED_POOL } from '../src/featured.js';
+import { FEATURED_RULES, assessPair, isBuzz, addMonths, relation } from './featured-rules.mjs';
 import { PAIRINGS, KEY_JOBS, ROLE_ORDER, isCountedCast, isCountedCrew, classifyFilm, isShort, gendered, rankPairs, connectionWindows, pairSummary, ALL_TIME } from '../src/pairings.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,6 +42,10 @@ const PER_WINDOW = 20; // pairs kept per era x pairing (the page shows up to 20)
 const TARGET = 20; // warn when an era x pairing has fewer qualifying pairs than this
 const MIN_ROWS = 8; // an era needs this many ALL pairs to get a button
 const CONCURRENCY = 8;
+const REFRESH_BUZZ = process.argv.includes('--refresh-buzz');
+const TODAY = new Date().toISOString().slice(0, 10);
+const RECENT_FROM = addMonths(TODAY, -FEATURED_RULES.pastMonths);
+const RECENT_TO = addMonths(TODAY, FEATURED_RULES.futureMonths);
 
 const SEEDS = [
   // directors
@@ -111,6 +122,10 @@ const SEEDS = [
   'Ron Grainer', 'Malcolm Arnold', 'Ron Goodwin', 'Stanley Myers', 'Richard Rodney Bennett', 'Georges Garvarentz',
   'François de Roubaix', 'Hikaru Hayashi', 'Wolfgang Reitherman', 'Robert Stevenson', 'George Bruns', 'Jules Dassin',
   'Manos Hatzidakis', 'Michael Cacoyannis', 'Quincy Jones', 'Richard Brooks', 'Leonard Rosenman', 'Laurence Rosenthal',
+  // Featured pool people (Dec 2026), so every pool pair's count is complete
+  'Liv Ullmann', 'Ethan Hawke', 'Ben Affleck', 'Tim Allen', 'Ric Roman Waugh', 'Gerard Butler', 'Tim Story',
+  'Joe Russo', 'Renate Reinsve', 'Anders Danielsen Lie', 'Eiza González', 'Keegan-Michael Key', 'Ving Rhames',
+  'Hugh Grant', 'Jim Broadbent',
 ];
 
 /* ---------- TMDB ---------- */
@@ -174,28 +189,41 @@ for (const f of FEATURED_POOL) for (const s of [f.a, f.b]) if (!seedSet.has(s.id
 console.log('seeds resolved:', seeds.length, 'of', new Set(SEEDS).size);
 
 const films = new Map(); // movie id -> year (collection id is read from the details call)
+const recentOnly = new Set(); // --refresh-buzz: recent or upcoming films under MIN_VOTES, fetched for billing only
 await pool(seeds, CONCURRENCY, async (id) => {
   const mc = await api('/person/' + id + '/movie_credits');
   const keep = (c) => c.release_date && (c.vote_count || 0) >= MIN_VOTES && !(c.genre_ids || []).includes(99);
-  (mc.cast || []).filter((c) => keep(c) && isCountedCast(c)).forEach((c) => films.set(c.id, +c.release_date.slice(0, 4)));
-  (mc.crew || []).filter((c) => keep(c) && KEY_JOBS.includes(c.job) && isCountedCrew(c)).forEach((c) => films.set(c.id, +c.release_date.slice(0, 4)));
+  const recent = (c) => REFRESH_BUZZ && c.release_date >= RECENT_FROM && c.release_date <= RECENT_TO && !(c.genre_ids || []).includes(99);
+  const add = (c) => (keep(c) ? films.set(c.id, +c.release_date.slice(0, 4)) : recent(c) && recentOnly.add(c.id));
+  (mc.cast || []).filter((c) => isCountedCast(c)).forEach(add);
+  (mc.crew || []).filter((c) => KEY_JOBS.includes(c.job) && isCountedCrew(c)).forEach(add);
 });
-console.log('films to fetch:', films.size);
+films.forEach((_, id) => recentOnly.delete(id));
+console.log('films to fetch:', films.size, REFRESH_BUZZ ? '+ ' + recentOnly.size + ' recent/upcoming (billing only)' : '');
 
 /* "lo-hi" -> [film, …], each film [year, coll, bits, roleA, roleB] (role: ROLE_ORDER index). Compact: millions. */
 const raw = new Map();
 const R = (label) => ROLE_ORDER.indexOf(label === 'Actress' ? 'Actor' : label);
 let done = 0;
 let shorts = 0;
-await pool([...films.keys()], CONCURRENCY, async (fid) => {
+const billing = new Map(); // --refresh-buzz: film id -> { title, date, counted, top5, dir }
+const billed = new Map(); // --refresh-buzz: person id -> film ids where they are top-5 cast or director
+await pool([...films.keys(), ...recentOnly], CONCURRENCY, async (fid) => {
   let d;
   try {
     d = await api('/movie/' + fid, { append_to_response: 'credits' }); // one call: credits, collection, runtime
   } catch (e) {
     return console.warn('skip film', fid, e.message);
   }
-  if (isShort(d)) return void shorts++;
+  if (isShort(d)) return void (films.has(fid) && shorts++);
   const cr = d.credits || {};
+  if (REFRESH_BUZZ) {
+    const top5 = (cr.cast || []).filter((c) => c.order < FEATURED_RULES.topBilled && isCountedCast(c)).map((c) => c.id);
+    const dir = (cr.crew || []).filter((c) => c.job === 'Director' && isCountedCrew(c)).map((c) => c.id);
+    billing.set(fid, { title: d.title, date: d.release_date || '', counted: films.has(fid), top5, dir });
+    new Set([...top5, ...dir]).forEach((p) => (billed.get(p) || billed.set(p, []).get(p)).push(fid));
+  }
+  if (!films.has(fid)) return; // recent/upcoming under MIN_VOTES: billing only, never counted
   (cr.cast || []).forEach(seen);
   (cr.crew || []).forEach(seen);
   const year = films.get(fid);
@@ -255,12 +283,72 @@ for (const pr of PAIRINGS) for (const w of eras) tops[pr.id][w.id].forEach((r) =
 const stored = cands.filter((p) => keep.has(pk(p.a.id, p.b.id)));
 for (const f of FEATURED_POOL) if (!stored.some((p) => pk(p.a.id, p.b.id) === pk(f.a.id, f.b.id))) console.warn('no shared films found for', f.a.name, '+', f.b.name);
 
+/* ---------- Featured buzz check (--refresh-buzz); otherwise keep the last one ---------- */
+let previous = null;
+try {
+  previous = JSON.parse(readFileSync(OUT, 'utf8')).buzz || null;
+} catch {}
+let buzz = previous;
+if (REFRESH_BUZZ) {
+  const yearsOf = new Map(cands.map((p) => [pk(p.a.id, p.b.id), p.films.map((f) => f[0])]));
+  const sharedFilms = (a, b) => {
+    const mine = new Set(billed.get(a) || []);
+    return (billed.get(b) || []).filter((f) => mine.has(f)).map((f) => billing.get(f));
+  };
+  const assess = (a, b) => assessPair(a, b, { years: yearsOf.get(pk(a, b)) || [], films: sharedFilms(a, b), today: TODAY });
+  /* candidates: every pair with a seed and a recent film in the right roles; then the full rules */
+  const tried = new Map();
+  const consider = (a, b) => {
+    const k = pk(a, b);
+    if (a === b || tried.has(k) || !(seedSet.has(a) || seedSet.has(b))) return;
+    tried.set(k, { a: Math.min(a, b), b: Math.max(a, b), s: assess(a, b) });
+  };
+  FEATURED_POOL.forEach((f) => consider(f.a.id, f.b.id));
+  billing.forEach((f) => {
+    if (f.date < RECENT_FROM || f.date > RECENT_TO) return;
+    const ppl = [...new Set([...f.top5, ...f.dir])];
+    ppl.forEach((x, i) => ppl.slice(i + 1).forEach((y) => relation(f, x, y) && consider(x, y)));
+  });
+  const live = [...tried.values()].filter((t) => t.s.kind && t.s.depth && t.s.recent);
+  const info = new Map();
+  await pool([...new Set(live.flatMap((t) => [t.a, t.b]))], CONCURRENCY, async (id) => info.set(id, await api('/person/' + id)));
+  const poolTag = new Map(FEATURED_POOL.map((f) => [pk(f.a.id, f.b.id), f.tag]));
+  const pairs = live
+    .filter((t) => isBuzz(t.s, info.get(t.a), info.get(t.b)))
+    .map((t) => ({
+      a: { id: t.a, name: person(t.a).name }, b: { id: t.b, name: person(t.b).name }, kind: t.s.kind, total: t.s.total,
+      dense: [t.s.dense.n, t.s.dense.from, t.s.dense.to], recent: t.s.recent, pop: [info.get(t.a).popularity, info.get(t.b).popularity].map((x) => +x.toFixed(2)),
+      classicNumbers: t.s.classicNumbers, pool: poolTag.get(pk(t.a, t.b)) || null,
+    }))
+    .sort((x, y) => y.total - x.total || x.a.name.localeCompare(y.a.name));
+  buzz = { checkedAt: TODAY, rules: FEATURED_RULES, window: [RECENT_FROM, RECENT_TO], pairs };
+  const label = (p) => p.a.name + ' × ' + p.b.name;
+  const now = new Set(pairs.map((p) => pk(p.a.id, p.b.id)));
+  const before = new Map((previous ? previous.pairs : []).map((p) => [pk(p.a.id, p.b.id), p]));
+  console.log('buzz check ' + RECENT_FROM + ' to ' + RECENT_TO + ':', pairs.length, 'pairs qualify (' + tried.size + ' checked)');
+  if (previous) {
+    console.log('  entered since ' + previous.checkedAt + ':', pairs.filter((p) => !before.has(pk(p.a.id, p.b.id))).map(label).join('; ') || 'none');
+    console.log('  left since ' + previous.checkedAt + ':', [...before.values()].filter((p) => !now.has(pk(p.a.id, p.b.id))).map(label).join('; ') || 'none');
+  }
+  const why = (f) => {
+    const t = tried.get(pk(f.a.id, f.b.id)).s;
+    if (!t.kind) return 'pairing (no 3 films as director + top-5 or both top-5)';
+    if (!t.depth) return 'depth (' + t.total + ' projects, densest ' + t.dense.n + ')';
+    if (!t.recent) return 'no shared film ' + RECENT_FROM + ' to ' + RECENT_TO;
+    return 'a person is under popularity ' + FEATURED_RULES.minPopularity + ', has no photo or has died';
+  };
+  FEATURED_POOL.filter((f) => f.tag === 'buzz' && !now.has(pk(f.a.id, f.b.id))).forEach((f) => console.warn('  pool buzz pair no longer qualifies:', label(f), '-', why(f)));
+  console.log('  qualifying, not in the pool:', pairs.filter((p) => !p.pool).map((p) => label(p) + ' (' + p.total + ', ' + p.recent.title + ')').join('; ') || 'none');
+}
+
 /* ---------- write: header pretty, one line per pair ---------- */
 const head = {
   generatedAt: new Date().toISOString().slice(0, 10),
   method: { minVotes: MIN_VOTES, seeds: seeds.length, films: films.size, minRows: MIN_ROWS, perWindow: PER_WINDOW, minRuntime: RULES.minRuntimeCreator },
   /* qualifying pairs (2+ shared projects in the era) per pairing per era; the page hides eras below minRows */
   counts,
+  /* the last --refresh-buzz check (scripts/featured-rules.mjs): pairs meeting the Featured buzz rules that day */
+  ...(buzz ? { buzz } : {}),
 };
 const body = JSON.stringify(head, null, 1).replace(/\n}$/, '');
 writeFileSync(OUT, body + ',\n "pairs": [\n' + stored.map((p) => '  ' + JSON.stringify(p)).join(',\n') + '\n ]\n}\n');

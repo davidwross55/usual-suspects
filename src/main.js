@@ -7,7 +7,7 @@ import { draw, hero, stripFrame, fitName, renderPairDrawer, headshot } from './g
 import { attachMenu, closeAllMenus } from './menu.js';
 import { mobile, lockScroll, scrim, resetSheets } from './sheet.js';
 import { TRY, TAGLINE, FEATURED_POOL, FEATURED_PINS } from './featured.js';
-import { pickFeatured, featuredDateKey, isDateKey } from './rotation.js';
+import { pickFeatured, featuredDateKey, featuredDay } from './rotation.js';
 import { PAIRINGS, rankPairs, pairSummary, connectionWindows, parseTopParams, applyChoice, connectorFor, countsFor, ALL_TIME } from './pairings.js';
 
 const app = document.getElementById('app');
@@ -367,14 +367,8 @@ function fitHomeTitle(h1, text) {
    focus and back/forward never re-roll; a tab left open past midnight keeps its three until reload. Dev builds
    accept ?date=YYYY-MM-DD (before the #) to preview another day; production ignores it (import.meta.env.DEV is a
    build-time false, so the branch is removed). */
-const FEATURED_DATE = (() => {
-  if (import.meta.env.DEV) {
-    const d = new URLSearchParams(location.search).get('date');
-    if (isDateKey(d)) return d;
-  }
-  return featuredDateKey();
-})();
-const FEATURED = pickFeatured(FEATURED_DATE, FEATURED_POOL, 3, FEATURED_PINS);
+const FEATURED_DATE = import.meta.env.DEV ? featuredDay(location.search, true) : featuredDateKey();
+const FEATURED = pickFeatured(FEATURED_DATE, FEATURED_POOL, FEATURED_PINS);
 
 /* ---------- landing ---------- */
 function landing(params = new URLSearchParams()) {
