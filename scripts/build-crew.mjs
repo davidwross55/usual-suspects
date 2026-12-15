@@ -9,22 +9,23 @@
  * - DIRECTORS are names; each resolves with /search/person (exact name, Directing department, most popular), so no
  *   ids are guessed. Each director's films go through crewData().anchorIndex, the exact code the page runs, so the
  *   build and the browser count the same way (films only, the one counting rule).
- * - daily: the directors the daily game may deal (dailyEligible in src/crew.js): 6+ actors, 1+ composer and 1+
- *   cinematographer with 2+ shared films in that role, a TMDB photo and 5+ counted films as director.
- * - composers / dps: the decoy pools for the bonus slots: everyone credited in that role on 3+ of the crawled films,
- *   with their first and last year there (decoyCandidates matches careers by era).
+ * - wellKnown: the reference for "well-known" (WELL_KNOWN in src/crew.js). Everyone with 2+ films in a role with a
+ *   listed director or a REF_ACTORS anchor (the actors give the director role its reference) has their
+ *   /movie_credits read; the file stores the median votes per decade of their credits and, per role, 101 quantiles
+ *   of TMDB popularity and of known-for votes.
+ * - daily: the directors the daily game may deal: dailyEligible (src/crew.js) on WELL-KNOWN candidates (6+ actors,
+ *   1+ composer, 1+ cinematographer), plus a TMDB photo and 5+ counted films as director.
  * A separate script (not build-top-connections.mjs) so the two data files can be rebuilt independently.
+ * About 13,500 TMDB calls and 6 minutes from cold.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crewData } from '../src/crewData.js';
-import { collaborators, rankRole, dailyEligible } from '../src/crew.js';
+import { collaborators, candidates, rankRole, dailyEligible, knownForVotes, quantiles, wellKnownScore, isWellKnown, WELL_KNOWN } from '../src/crew.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'src/crewData.json');
-const POOL_MIN = 3;
-const POOL_MAX = 250;
 const MIN_DIRECTED = 5; // counted films as director, so an actor who directed once is never the daily anchor
 
 const DIRECTORS = [
@@ -50,6 +51,17 @@ const DIRECTORS = [
   'Peter Weir', 'Baz Luhrmann', 'Dennis Dugan', 'Tim Story', 'Shawn Levy', 'Jon M. Chu', 'Chad Stahelski',
   'David Leitch', 'Paul W. S. Anderson', 'Roland Emmerich', 'Luc Besson', 'Jean-Pierre Jeunet', 'Steve McQueen',
 ];
+/* Reference actors: the actor-anchor side of the well-known reference (who counts as a well-known director). */
+const REF_ACTORS = [
+  'Leonardo DiCaprio', 'Tom Hanks', 'Meryl Streep', 'Robert De Niro', 'Denzel Washington', 'Cate Blanchett', 'Brad Pitt',
+  'Scarlett Johansson', 'Tom Cruise', 'Nicole Kidman', 'Samuel L. Jackson', 'Julia Roberts', 'Matt Damon', 'Viola Davis',
+  'Cary Grant', 'James Stewart', 'Toshirō Mifune', 'Marcello Mastroianni', 'Jack Nicholson', 'Al Pacino',
+  'Frances McDormand', 'Bill Murray', 'Christian Bale', 'Michael Caine', 'Gene Hackman', 'Morgan Freeman',
+  'Robert Pattinson', 'Florence Pugh', 'Timothée Chalamet', 'Zendaya', 'Ryan Gosling', 'Emma Stone', 'Adam Sandler',
+  'Owen Wilson', 'Keanu Reeves', 'Harrison Ford', 'Clint Eastwood', 'Sophia Loren', 'Audrey Hepburn', 'Humphrey Bogart',
+];
+const ROLES = ['Actor', 'Director', 'Composer', 'Cinematographer'];
+const TODAY = new Date().toISOString().slice(0, 10);
 
 /* ---------- TMDB ---------- */
 function token() {
@@ -96,45 +108,97 @@ function api(path, params = {}) {
 export { api };
 
 const t0 = Date.now();
-const data = crewData(api, { concurrency: 8 });
-const daily = [];
-const pools = { Composer: new Map(), Cinematographer: new Map() };
-const report = [];
-for (const name of [...new Set(DIRECTORS)]) {
+const data = crewData(api, { concurrency: 8, today: TODAY });
+const previous = existsSync(OUT) ? JSON.parse(readFileSync(OUT, 'utf8')).daily || [] : [];
+
+/* 1. every anchor's index and benchmark candidates */
+const resolve = async (name, dept) => {
   const res = await api('/search/person', { query: name });
-  /* exact name; a Directing match first, else the most popular (Eastwood and Gerwig are listed under Acting) */
-  const p = (res.results || []).filter((x) => x.name.toLowerCase() === name.toLowerCase()).sort((a, b) => (b.known_for_department === 'Directing') - (a.known_for_department === 'Directing') || b.popularity - a.popularity)[0];
-  if (!p) {
-    console.warn('director not found:', name);
-    continue;
+  /* exact name; the expected department first, else the most popular (Eastwood and Gerwig are listed under Acting) */
+  return (res.results || []).filter((x) => x.name.toLowerCase() === name.toLowerCase()).sort((a, b) => (b.known_for_department === dept) - (a.known_for_department === dept) || b.popularity - a.popularity)[0];
+};
+const anchors = [];
+const cands = Object.fromEntries(ROLES.map((r) => [r, new Map()])); // role -> pid -> popularity
+for (const [list, dept] of [[DIRECTORS, 'Directing'], [REF_ACTORS, 'Acting']]) {
+  for (const name of [...new Set(list)]) {
+    const p = await resolve(name, dept);
+    if (!p) {
+      console.warn('not found:', name);
+      continue;
+    }
+    const anchor = await data.anchorIndex(p.id);
+    const collab = collaborators(anchor);
+    const roles = dept === 'Directing' ? ['Actor', 'Composer', 'Cinematographer'] : ROLES;
+    const lists = Object.fromEntries(roles.map((r) => [r, candidates(collab, r, anchor.names).map((c) => c.id)]));
+    /* the reference: everyone with 2+ films in the role (no billing gate: that is a benchmark rule, not a measure of fame) */
+    roles.forEach((r) => rankRole(collab, r === 'Composer' ? 'Score' : r, anchor.names, 2).forEach((c) => cands[r].set(c.id, anchor.pops.get(c.id) || 0)));
+    anchors.push({ dept, anchor, lists });
   }
-  const anchor = await data.anchorIndex(p.id);
-  const collab = collaborators(anchor);
-  const c = {
-    actors: rankRole(collab, 'Actor', anchor.names, 2).length,
-    composers: rankRole(collab, 'Composer', anchor.names, 2).length,
-    dps: rankRole(collab, 'Cinematographer', anchor.names, 2).length,
-  };
+}
+
+/* 2. the reference: decade medians, then known-for votes per candidate and role */
+const ids = [...new Set(ROLES.flatMap((r) => [...cands[r].keys()]))];
+const mcs = new Map();
+let next = 0;
+await Promise.all(Array.from({ length: 12 }, async () => {
+  while (next < ids.length) {
+    const id = ids[next++];
+    try {
+      mcs.set(id, await api('/person/' + id + '/movie_credits'));
+    } catch {}
+  }
+}));
+/* decade medians over the reference people's credits (a film counts once per credit, so the median is "a typical
+   credit of theirs in that decade", not the long tail of obscure films) */
+const counted = (x) => x.release_date && x.release_date <= TODAY && (x.vote_count || 0) >= 50 && !(x.genre_ids || []).includes(99);
+const byDecade = {};
+mcs.forEach((mc) => [...(mc.cast || []), ...(mc.crew || [])].filter(counted).forEach((x) => (byDecade[Math.floor(+x.release_date.slice(0, 4) / 10) * 10] ||= []).push(x.vote_count)));
+const decades = {};
+Object.keys(byDecade).sort().forEach((d) => {
+  const v = byDecade[d].sort((a, b) => a - b);
+  decades[d] = v[Math.floor(v.length / 2)];
+});
+const kvOf = new Map(); // 'pid:role' -> known-for votes
+const wellKnown = { decades, roles: {} };
+for (const role of ROLES) {
+  const pops = [];
+  const kvs = [];
+  cands[role].forEach((pop, id) => {
+    if (!mcs.has(id)) return;
+    const kv = knownForVotes(mcs.get(id), role, decades, TODAY);
+    kvOf.set(id + ':' + role, kv);
+    pops.push(pop);
+    kvs.push(kv);
+  });
+  wellKnown.roles[role] = { n: pops.length, pop: quantiles(pops), kv: quantiles(kvs) };
+}
+const score = (id, role) => (kvOf.has(id + ':' + role) ? wellKnownScore({ pop: cands[role].get(id), kv: kvOf.get(id + ':' + role) }, role, wellKnown) : -1);
+const shares = Object.fromEntries(ROLES.map((r) => {
+  const all = [...cands[r].keys()].filter((id) => kvOf.has(id + ':' + r));
+  return [r, all.length ? Math.round((100 * all.filter((id) => isWellKnown(score(id, r), r)).length) / all.length) + '%' : '-'];
+}));
+
+/* 3. daily eligibility on well-known candidates */
+const daily = [];
+const report = [];
+for (const { dept, anchor, lists } of anchors) {
+  if (dept !== 'Directing') continue;
+  const wk = (r) => lists[r].filter((id) => isWellKnown(score(id, r), r));
+  const c = { actors: wk('Actor').length, composers: wk('Composer').length, dps: wk('Cinematographer').length };
   const directed = anchor.films.filter((f) => f.people.get(anchor.id).has('Director')).length;
   const ok = dailyEligible(c) && !!anchor.photo && directed >= MIN_DIRECTED;
-  if (ok) daily.push({ id: p.id, name: p.name });
-  report.push([p.name, directed, c.actors, c.composers, c.dps, ok ? 'daily' : '']);
-  anchor.films.forEach((f) => f.people.forEach((roles, id) => {
-    for (const role of ['Composer', 'Cinematographer']) {
-      if (!roles.has(role) || id === anchor.id) continue;
-      const m = pools[role];
-      const e = m.get(id) || { id, name: anchor.names.get(id), films: new Set(), from: f.year, to: f.year };
-      e.films.add(f.id);
-      e.from = Math.min(e.from, f.year);
-      e.to = Math.max(e.to, f.year);
-      m.set(id, e);
-    }
-  }));
+  if (ok) daily.push({ id: anchor.id, name: anchor.name });
+  report.push({ director: anchor.name, directed, actors: c.actors, composers: c.composers, dps: c.dps, ok: ok ? 'daily' : '' });
 }
-const poolOf = (m) => [...m.values()].filter((e) => e.films.size >= POOL_MIN).sort((a, b) => b.films.size - a.films.size || a.id - b.id).slice(0, POOL_MAX).map((e) => ({ id: e.id, name: e.name, from: e.from, to: e.to, n: e.films.size }));
-const out = { generatedAt: new Date().toISOString().slice(0, 10), daily: daily.sort((a, b) => a.id - b.id), composers: poolOf(pools.Composer), dps: poolOf(pools.Cinematographer) };
-writeFileSync(OUT, JSON.stringify(out, null, 0).replace(/\},\{/g, '},\n{') + '\n');
-console.table(report.map(([n, f, a, c, d, ok]) => ({ director: n, directed: f, actors2: a, composers2: c, dps2: d, ok })));
-console.log('daily-eligible:', daily.length, 'of', report.length, '| composers pool:', out.composers.length, '| dps pool:', out.dps.length);
+const out = { generatedAt: TODAY, daily: daily.sort((a, b) => a.id - b.id), wellKnown };
+writeFileSync(OUT, JSON.stringify(out) + '\n');
+console.table(report);
+const now = new Set(daily.map((d) => d.id));
+const wasIds = new Set(previous.map((d) => d.id));
+console.log('well-known thresholds', JSON.stringify(WELL_KNOWN.threshold), 'keep', JSON.stringify(shares), 'of', JSON.stringify(Object.fromEntries(ROLES.map((r) => [r, wellKnown.roles[r].n]))));
+console.log('decade medians', JSON.stringify(decades));
+console.log('daily-eligible:', daily.length, 'of', report.length);
+console.log('fell out:', previous.filter((d) => !now.has(d.id)).map((d) => d.name).join(', ') || 'none');
+console.log('new in:', daily.filter((d) => !wasIds.has(d.id)).map((d) => d.name).join(', ') || 'none');
 console.log('TMDB calls:', calls, ' runtime:', Math.round((Date.now() - t0) / 1000) + 's');
 console.log('wrote', OUT);

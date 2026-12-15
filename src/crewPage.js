@@ -2,17 +2,20 @@
  * "Assemble the crew" page (#/crew daily, #/crew/play free play, #/crew/play/<id> free play with an anchor).
  * Rules in src/crew.js, data in src/crewData.js. Main.js passes its page chrome (shell, footer, logo cell) in, so
  * this module never imports main.js.
+ *
+ * Layout: the header (the premise), then the play area: the board and, from 1000px, a panel beside it (search,
+ * message, hints, progress + Submit). Narrower, the search sticks above the board and Hint + Submit sit in a sticky
+ * bottom bar. One search box; placePick (src/crew.js) decides each pick's square.
  */
 import './styles/crew.css';
 import { DEMO } from './config.js';
 import { api, img } from './tmdb.js';
 import { search } from './data.js';
 import { featuredDateKey } from './rotation.js';
-import { lockScroll, scrim, dragToClose } from './sheet.js';
 import { crewData } from './crewData.js';
 import {
-  WEIGHTS, anchorKind, slotsFor, collaborators, rankRole, validatePick, bonusAnswer, scoreCrew, benchmarkPicks,
-  percentOf, dailyAnchor, crewNumber, bonusOptions, shareText,
+  WEIGHTS, anchorKind, slotsFor, collaborators, closedRoles, placePick, pickMessage, scoreCrew, benchmarkPicks,
+  percentOf, dailyAnchor, crewNumber, shareText, nextHint, sharedFilms, foundHints,
 } from './crew.js';
 
 const el = (tag, cls, txt) => {
@@ -24,6 +27,8 @@ const el = (tag, cls, txt) => {
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const D = crewData(api);
 const STORE = 'us-crew-';
+let dataFile = null;
+const loadData = () => (dataFile ||= import('./crewData.json').then((m) => m.default));
 
 /* A face: the photo, or initials on the face gradient. */
 function face(name, path, cls = 'cr-face', size = 'w185') {
@@ -37,58 +42,23 @@ function face(name, path, cls = 'cr-face', size = 'w185') {
   } else f.append(el('span', 'cr-ini', String(name || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('')));
   return f;
 }
-
-/* ---------- the bottom sheet (a side panel on desktop), one at a time ---------- */
-let sheet = null;
-function openSheet(title, fill, onClosed) {
-  closeSheet(true);
-  const s = el('div', 'drawer cr-sheet');
-  s.setAttribute('role', 'dialog');
-  s.setAttribute('aria-modal', 'true');
-  s.setAttribute('aria-labelledby', 'cr-sheet-t');
-  const head = el('div', 'dr-head cr-sh-head');
-  const grab = el('span', 'sheet-grab');
-  const h = el('h2', 'lab', title);
-  h.id = 'cr-sheet-t';
-  const x = el('button', 'cr-x', '×');
-  x.type = 'button';
-  x.setAttribute('aria-label', 'Close');
-  x.onclick = () => closeSheet();
-  head.append(grab, h, x);
-  const body = el('div', 'cr-sh-body');
-  s.append(head, body);
-  document.body.append(s);
-  const back = document.activeElement;
-  sheet = { s, onClosed, back };
-  fill(body);
-  dragToClose(head, s, () => closeSheet());
-  lockScroll(true);
-  scrim(() => closeSheet());
-  requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add('open')));
-  setTimeout(() => (body.querySelector('input, button') || x).focus(), reduced() ? 0 : 60);
-  return body;
+function poster(path) {
+  const p = el('span', 'cr-poster');
+  if (path) {
+    const i = el('img');
+    i.src = img(path, 'w92');
+    i.alt = '';
+    i.loading = 'lazy';
+    p.append(i);
+  }
+  return p;
 }
-function closeSheet(instant = false) {
-  if (!sheet) return;
-  const { s, onClosed, back } = sheet;
-  sheet = null;
-  lockScroll(false);
-  scrim(null);
-  s.classList.remove('open');
-  setTimeout(() => s.remove(), instant || reduced() ? 0 : 240);
-  if (back && back.isConnected) back.focus();
-  if (onClosed) onClosed();
-}
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && sheet) closeSheet();
-});
 
 /* ---------- page ---------- */
 /*
  * chrome: { shell(), footer(), logoCell(), appName }. mode: 'daily' | 'play'. anchorId: free play's anchor, if any.
  */
 export function crewPage(chrome, mode, anchorId = null) {
-  closeSheet(true);
   const frame = chrome.shell();
   const nav = el('header', 'band pnav cr-nav');
   const home = el('a', 'logo');
@@ -122,79 +92,143 @@ async function daily(main) {
   main.append(status);
   let data;
   try {
-    data = (await import('./crewData.json')).default;
-  } catch (e) {
-    status.textContent = 'Couldn’t load today’s game: ' + e.message;
+    data = await loadData();
+  } catch {
+    status.textContent = 'Couldn’t load today’s game. Check your connection and try again.';
     return;
   }
   const a = dailyAnchor(date, data.daily);
   status.remove();
-  game(main, { anchorId: a.id, mode: 'daily', date, number: crewNumber(date), pools: data });
+  game(main, { anchorId: a.id, mode: 'daily', date, number: crewNumber(date), ref: data.wellKnown });
 }
 
 /* Free play without an anchor: search for a director or an actor. */
 function chooseAnchor(main) {
   const head = el('section', 'band cr-head');
-  head.append(el('p', 'lab cr-eyebrow', 'Assemble the crew · Free play'), el('h1', 'cr-title', 'Pick an anchor'), el('p', 'cr-sub', 'Any director or actor. You’ll build the crew around them.'));
+  head.append(el('p', 'lab cr-eyebrow', 'Assemble the crew · Free play'), el('h1', 'cr-title', 'Pick an anchor'), el('p', 'cr-lede', 'Any director or actor. You’ll build the crew around them.'));
   const box = el('div', 'band cr-pick');
-  const field = searchField('Search a director or an actor', (r, msg) => {
-    if (!anchorKind(r.dept)) return msg('Pick a director or an actor (' + r.name + ' is listed under ' + (r.dept || 'another department') + ').');
+  const sb = searchBox('Search a director or an actor', (r) => {
+    if (!anchorKind(r.dept)) return sb.say('Pick a director or an actor. ' + r.name + ' is known for ' + String(r.dept || 'other work').toLowerCase() + '.', 'error');
     location.hash = '#/crew/play/' + r.id;
   });
-  box.append(field.root);
+  box.append(sb.root);
   main.append(head, box);
-  field.input.focus();
+  sb.input.focus();
 }
 
-/* A search input with a result list. onPick(result, showMessage). */
-function searchField(placeholder, onPick) {
+/*
+ * One search box (a combobox): the field with its typeahead list, and a message line under the field (role=status).
+ * onPick(result, faceElement). Arrow keys move through the list, Enter picks, Esc closes; pressing a result never
+ * takes focus from the field, so the keyboard stays up on phones.
+ */
+let boxSeq = 0;
+function searchBox(placeholder, onPick) {
+  const id = 'cr-sb-' + ++boxSeq;
   const root = el('div', 'cr-search');
+  const field = el('div', 'cr-field');
   const input = el('input', 'cr-input');
   input.type = 'search';
   input.placeholder = placeholder;
   input.autocomplete = 'off';
   input.spellcheck = false;
+  input.enterKeyHint = 'search';
+  input.setAttribute('role', 'combobox');
   input.setAttribute('aria-label', placeholder);
-  const msg = el('p', 'cr-msg');
-  msg.setAttribute('role', 'alert');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('aria-controls', id);
   const list = el('div', 'cr-results');
-  root.append(input, msg, list);
+  list.id = id;
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'Results');
+  list.hidden = true;
+  const msg = el('p', 'cr-msg');
+  msg.setAttribute('role', 'status');
+  field.append(input, list);
+  root.append(field, msg);
+  let rows = [];
+  let active = -1;
   let timer = 0;
   let seq = 0;
-  const say = (t) => (msg.textContent = t || '');
+  const say = (t, tone = '') => {
+    msg.textContent = t || '';
+    msg.dataset.tone = tone;
+  };
+  const show = (on) => {
+    list.hidden = !on || !list.childNodes.length;
+    input.setAttribute('aria-expanded', String(!list.hidden));
+  };
+  const setActive = (i) => {
+    active = i;
+    rows.forEach((r, k) => r.el.setAttribute('aria-selected', String(k === i)));
+    if (rows[i]) {
+      input.setAttribute('aria-activedescendant', rows[i].el.id);
+      rows[i].el.scrollIntoView({ block: 'nearest' });
+    } else input.removeAttribute('aria-activedescendant');
+  };
+  const reset = () => {
+    seq++;
+    rows = [];
+    list.replaceChildren();
+    setActive(-1);
+    show(false);
+  };
+  const clear = () => {
+    input.value = '';
+    reset();
+  };
+  const choose = (i) => {
+    const r = rows[i];
+    if (r) onPick(r.data, r.el.querySelector('.cr-res-f'));
+  };
   input.oninput = () => {
     clearTimeout(timer);
     say('');
+    const q = input.value.trim();
+    if (q.length < 2) return reset();
     timer = setTimeout(async () => {
-      const q = input.value.trim();
       const my = ++seq;
-      if (q.length < 2) return list.replaceChildren();
       let res;
       try {
         res = await search(q);
-      } catch (e) {
-        return say('Search failed: ' + e.message);
+      } catch {
+        if (my === seq) say('Search isn’t working right now. Try again in a moment.', 'error');
+        return;
       }
       if (my !== seq) return;
-      list.replaceChildren(...(res.length ? [] : [el('p', 'cr-empty', 'No one found for “' + q + '”')]));
-      res.forEach((r) => {
-        const b = el('button', 'cr-res');
-        b.type = 'button';
+      rows = res.slice(0, 8).map((r, k) => {
+        const o = el('div', 'cr-res');
+        o.id = id + '-' + k;
+        o.setAttribute('role', 'option');
         const t = el('span', 'cr-res-t');
         t.append(el('span', 'cr-res-n', r.name), el('span', 'cr-res-m', [r.dept, (r.known || []).join(', ')].filter(Boolean).join(' · ')));
-        b.append(face(r.name, r.photo, 'cr-res-f', 'w92'), t);
-        b.onclick = () => onPick(r, say);
-        list.append(b);
+        o.append(face(r.name, r.photo, 'cr-res-f', 'w92'), t);
+        o.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus (and the phone keyboard) in the field
+        o.onclick = () => choose(k);
+        return { el: o, data: r };
       });
-    }, 250);
+      list.replaceChildren(...(rows.length ? rows.map((r) => r.el) : [el('p', 'cr-empty', 'No one found for “' + q + '”')]));
+      setActive(rows.length ? 0 : -1);
+      show(document.activeElement === input);
+    }, 220);
   };
   input.onkeydown = (e) => {
-    if (e.key === 'Enter') {
-      const f = list.querySelector('.cr-res');
-      if (f) f.click();
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!rows.length) return;
+      e.preventDefault();
+      show(true);
+      setActive(Math.max(0, Math.min(rows.length - 1, active + (e.key === 'ArrowDown' ? 1 : -1))));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (rows.length && !list.hidden) choose(Math.max(0, active));
+    } else if (e.key === 'Escape' && !list.hidden) {
+      e.preventDefault();
+      show(false);
     }
   };
-  return { root, input, say };
+  input.onfocus = () => show(true);
+  input.onblur = () => setTimeout(() => document.activeElement !== input && show(false), 120);
+  return { root, input, say, clear, show };
 }
 
 /* ---------- one game ---------- */
@@ -204,279 +238,327 @@ async function game(main, opts) {
   const status = el('p', 'cr-sub', 'Loading…');
   head.append(el('p', 'lab cr-eyebrow', mode === 'daily' ? 'Assemble the crew · Daily #' + number : 'Assemble the crew · Free play'), status);
   main.append(head);
+  const another = () => {
+    const a = el('a', 'mc-link cr-again', 'Pick another anchor →');
+    a.href = '#/crew/play';
+    return a;
+  };
+  const failed = () => (status.textContent = 'Couldn’t load this game. Check your connection and try again.');
 
   let anchor;
+  let ref;
   try {
-    anchor = await D.anchorIndex(anchorId, (n, of) => (status.textContent = 'Reading their films… ' + n + ' / ' + of));
-  } catch (e) {
-    status.textContent = 'Couldn’t load this anchor: ' + e.message;
-    return;
+    [anchor, ref] = await Promise.all([
+      D.anchorIndex(anchorId, (n, of) => (status.textContent = 'Reading their films… ' + n + ' / ' + of)),
+      opts.ref || loadData().then((d) => d.wellKnown),
+    ]);
+  } catch {
+    return failed();
   }
   if (!main.isConnected) return;
   const kind = mode === 'daily' ? 'director' : anchorKind(anchor.dept);
   if (!kind || !anchor.films.length) {
-    status.textContent = anchor.name + ' has no films that count here (50+ votes, no shorts or documentaries).';
+    status.textContent = !kind ? 'Pick a director or an actor to build a crew around.' : 'We couldn’t find enough of ' + anchor.name + '’s films to build a crew. Try someone else.';
+    if (mode === 'play') head.append(another());
     return;
   }
-  const pools = opts.pools || (await import('./crewData.json')).default;
   const collab = collaborators(anchor);
   const slots = slotsFor(kind);
-  const answers = {
-    composer: (bonusAnswer(collab, 'Composer', anchor.names) || {}).id ?? null,
-    dp: (bonusAnswer(collab, 'Cinematographer', anchor.names) || {}).id ?? null,
-  };
-  const topActors = rankRole(collab, 'Actor', anchor.names).slice(0, WEIGHTS.deepCutTop).map((p) => p.id);
-  const recall = slots.filter((s) => !s.bonus);
+  const closed = closedRoles(slots, collab);
+  const core = slots.filter((s) => s.core);
+  status.textContent = 'Finding their closest collaborators…';
+  let ranked;
+  try {
+    const need = { Actor: slots.filter((s) => s.role === 'Actor').length, Composer: 1, Cinematographer: 1, ...(kind === 'actor' ? { Director: 1 } : {}) };
+    ({ ranked } = await D.wellKnownRanked(anchor, collab, ref, need));
+  } catch {
+    return failed();
+  }
+  if (!main.isConnected) return;
+  const bench = benchmarkPicks(slots, ranked);
+  const topActors = ranked.Actor || [];
+  const hintTargets = slots.filter((s) => s.role === 'Actor').map((s) => bench[s.pos]).filter((x) => x != null);
   const people = new Map(); // pid -> { name, photo }
   const who = (pid) => people.get(pid) || { name: anchor.names.get(pid) || '', photo: anchor.photos.get(pid) || null };
 
-  const title = el('h1', 'cr-title');
-  const anchorLine = el('span', 'cr-anchor-name', anchor.name);
-  title.append('Build ', anchorLine, '’s crew');
-  const need = kind === 'director' ? 'Pick six actors who have worked with ' + anchor.name + '.' : 'Pick five co-stars and a director who have worked with ' + anchor.name + '.';
-  status.textContent = need + ' The two bonus crew slots are optional. One submission; no changes after.';
+  /* header: the premise */
+  const title = el('h1', 'cr-title', 'Build ' + anchor.name + '’s crew');
+  const obj = anchor.gender === 2 ? 'him' : anchor.gender === 1 ? 'her' : anchor.name;
+  const lede = el('p', 'cr-lede', 'Pick the people ' + anchor.name + ' keeps coming back to. The more films they’ve made with ' + obj + ', the more points you score.');
+  status.textContent = kind === 'director'
+    ? 'Fill the four actor squares to submit. Two extra actors, a composer and a cinematographer are optional and score more. Search for anyone and we’ll place them. One submission.'
+    : 'Fill the director and three co-star squares to submit. Two extra co-stars, a composer and a cinematographer are optional and score more. Search for anyone and we’ll place them. One submission.';
   head.insertBefore(title, status);
+  head.insertBefore(lede, status);
 
-  /* saved daily game: show the result again */
+  /* state: picks by board position and the hints used; the daily game is saved as it goes */
   const saveKey = mode === 'daily' ? STORE + date : null;
   let saved = null;
   try {
     saved = saveKey ? JSON.parse(localStorage.getItem(saveKey) || 'null') : null;
   } catch {}
   if (saved && saved.anchorId !== anchor.id) saved = null;
-  const picks = saved ? { ...saved.picks } : {};
+  const picks = {};
+  if (saved) Object.entries(saved.picks || {}).forEach(([pos, pid]) => pid != null && (picks[pos] = pid));
+  const hints = saved && Array.isArray(saved.hints) ? saved.hints : [];
   if (saved) Object.entries(saved.people || {}).forEach(([k, v]) => people.set(+k, v));
+  const save = (done = false) => {
+    if (!saveKey) return;
+    try {
+      const keep = {};
+      Object.values(picks).forEach((pid) => (keep[pid] = who(pid)));
+      localStorage.setItem(saveKey, JSON.stringify({ anchorId: anchor.id, picks, people: keep, hints, done }));
+    } catch {}
+  };
 
-  const boardWrap = el('section', 'band cr-boardwrap');
+  /* the play area: search | board | hints | bar (grid areas place them per breakpoint) */
+  const play = el('section', 'band cr-play');
+  const boardCell = el('div', 'cr-boardcell');
   const board = el('div', 'cr-board');
   board.setAttribute('role', 'group');
   board.setAttribute('aria-label', 'Your crew');
+  boardCell.append(board);
+  const searchCell = el('div', 'cr-searchcell');
+  const sb = searchBox(kind === 'director' ? 'Search actors and crew' : 'Search a director, co-stars and crew', onPick);
+  searchCell.append(sb.root);
+  /* phones and narrow windows: focusing the search pins it to the top, so the results and the board share the
+     space the keyboard leaves */
+  const narrow = matchMedia('(max-width: 999px)');
+  const pin = () => narrow.matches && searchCell.getBoundingClientRect().top > 1 && searchCell.scrollIntoView({ block: 'start' });
+  sb.input.addEventListener('focus', () => setTimeout(pin, 60));
+  sb.input.addEventListener('input', pin);
+  const hintCell = el('div', 'cr-hintcell');
+  const hintHead = el('div', 'cr-hint-head');
+  const hintBtn = el('button', 'cr-ghost cr-hint-btn');
+  hintBtn.type = 'button';
+  hintHead.append(el('h2', 'lab cr-hint-lab', 'Hints'), hintBtn);
+  const hintNote = el('p', 'cr-hint-note', 'A hint shows a film one of ' + anchor.name + '’s closest collaborators was in, never their name. Each costs ' + WEIGHTS.hintCost + ' points.');
+  const hintList = el('div', 'cr-hint-list');
+  hintCell.append(hintHead, hintNote, hintList);
   const bar = el('div', 'cr-bar');
   const count = el('p', 'cr-count');
   count.setAttribute('aria-live', 'polite');
+  const hintBtnM = el('button', 'cr-ghost cr-hint-btn cr-hint-m');
+  hintBtnM.type = 'button';
   const submit = el('button', 'cr-submit', 'Submit crew');
   submit.type = 'button';
-  bar.append(count, submit);
-  boardWrap.append(board, bar);
-  main.append(boardWrap);
+  bar.append(count, hintBtnM, submit);
+  play.append(searchCell, boardCell, hintCell, bar);
+  main.append(play);
   const result = el('div', 'cr-result');
   main.append(result);
 
-  const optionsCache = new Map();
-  const bonusChoices = async (s) => {
-    if (!optionsCache.has(s.kind)) {
-      optionsCache.set(s.kind, (async () => {
-        const answer = answers[s.kind];
-        const seed = (mode === 'daily' ? 'crew-' + date : 'crew-' + anchor.id) + '-' + s.kind;
-        const decoys = await D.decoys(s.kind === 'dp' ? pools.dps : pools.composers, anchor, collab, seed);
-        decoys.forEach((d) => people.set(d.id, { name: d.name, photo: null }));
-        const ids = bonusOptions(answer, decoys.map((d) => d.id), seed);
-        await Promise.all(ids.map(async (id) => {
-          try {
-            const p = await D.person(id);
-            people.set(id, { name: p.name, photo: p.profile_path || null });
-          } catch {}
-        }));
-        return ids;
-      })());
-    }
-    return optionsCache.get(s.kind);
-  };
-
-  const filled = () => recall.filter((s) => picks[s.pos] != null).length;
-  function renderBoard() {
-    board.replaceChildren();
-    for (let pos = 0; pos < 9; pos++) {
-      if (pos === 4) {
-        const c = el('div', 'cr-cell cr-anchor');
-        c.append(face(anchor.name, anchor.photo, 'cr-face', 'h632'), el('span', 'cr-cap'));
-        c.lastChild.append(el('span', 'lab cr-role', kind === 'director' ? 'Director' : 'Anchor'), el('span', 'cr-name', anchor.name));
-        board.append(c);
-        continue;
-      }
-      const s = slots.find((x) => x.pos === pos);
-      const pid = picks[pos];
-      const b = el('button', 'cr-cell cr-slot' + (s.bonus ? ' cr-bonus' : '') + (pid != null ? ' cr-filled' : ''));
+  function anchorCell() {
+    const c = el('div', 'cr-cell cr-anchor');
+    c.append(face(anchor.name, anchor.photo, 'cr-face', 'h632'), el('span', 'cr-cap'));
+    c.lastChild.append(el('span', 'lab cr-role', kind === 'director' ? 'Director' : 'Anchor'), el('span', 'cr-name', anchor.name));
+    return c;
+  }
+  function slotCell(s) {
+    const pid = picks[s.pos];
+    const cls = 'cr-cell cr-slot ' + (s.core ? 'cr-core' : 'cr-extra');
+    if (pid != null) {
+      const p = who(pid);
+      const b = el('button', cls + ' cr-filled');
       b.type = 'button';
-      const unavailable = s.bonus && answers[s.kind] == null;
-      if (pid != null) {
-        const p = who(pid);
-        b.append(face(p.name, p.photo), el('span', 'cr-cap'));
-        b.lastChild.append(el('span', 'lab cr-role', s.label + (s.bonus ? ' · bonus' : '')), el('span', 'cr-name', p.name));
-        b.setAttribute('aria-label', s.label + ': ' + p.name + '. Change');
-      } else if (unavailable) {
-        b.disabled = true;
-        b.append(el('span', 'cr-plus', '–'), el('span', 'lab cr-role', 'No repeat ' + s.label.toLowerCase()));
-      } else {
-        b.append(el('span', 'cr-plus', '+'), el('span', 'lab cr-role', s.label), s.bonus ? el('span', 'cr-opt', 'Bonus · optional') : '');
-        b.setAttribute('aria-label', (s.bonus ? 'Bonus ' : '') + s.label + ': empty. Pick');
-      }
-      b.onclick = () => (s.bonus ? bonusSheet(s) : recallSheet(s));
-      board.append(b);
+      b.append(face(p.name, p.photo), el('span', 'cr-rm', '×'), el('span', 'cr-cap'));
+      b.lastChild.append(el('span', 'lab cr-role', s.label), el('span', 'cr-name', p.name));
+      b.setAttribute('aria-label', 'Remove ' + p.name + ' (' + s.label + ')');
+      b.onclick = () => remove(s.pos);
+      return b;
     }
-    const bonusFilled = slots.filter((s) => s.bonus && picks[s.pos] != null).length;
-    const bonusAvail = slots.filter((s) => s.bonus && answers[s.kind] != null).length;
-    count.textContent = filled() + ' of ' + recall.length + ' required · ' + bonusFilled + ' of ' + bonusAvail + ' bonus';
-    submit.disabled = filled() < recall.length;
+    if (closed.has(s.role)) {
+      const c = el('div', cls + ' cr-closed');
+      c.append(el('span', 'cr-plus', '–'), el('span', 'lab cr-role', s.label), el('span', 'cr-opt', 'None with 2+ films'));
+      return c;
+    }
+    const b = el('button', cls);
+    b.type = 'button';
+    b.append(el('span', 'cr-plus', '+'), el('span', 'lab cr-role', s.label), s.core ? '' : el('span', 'cr-opt', 'Optional'));
+    b.setAttribute('aria-label', s.label + (s.core ? '' : ', optional') + ': empty. Search to fill');
+    b.onclick = () => sb.input.focus();
+    return b;
+  }
+  function renderBoard() {
+    board.replaceChildren(...Array.from({ length: 9 }, (_, pos) => (pos === 4 ? anchorCell() : slotCell(slots.find((x) => x.pos === pos)))));
+    const n = core.filter((s) => picks[s.pos] != null).length;
+    const extra = slots.filter((s) => !s.core && picks[s.pos] != null).length;
+    count.textContent = n + ' of ' + core.length + ' core squares filled' + (extra ? ' · ' + extra + ' optional' : '');
+    submit.disabled = n < core.length;
+    renderHints();
   }
 
-  function place(s, pid, info) {
-    if (info) people.set(pid, info);
-    picks[s.pos] = pid;
-    if (pid != null) D.personFilms(pid).catch(() => {}); // warm the cache for scoring
+  /* a pick: place it, fly the face into its square, clear the field and keep focus there */
+  function onPick(r, from) {
+    const res = placePick({ slots, picks, pid: r.id, anchorId: anchor.id, collab, jobs: anchor.jobs.get(r.id), closed });
+    if (res.error) {
+      sb.say(pickMessage(res, { name: r.name, anchorName: anchor.name, kind }), 'error');
+      sb.show(false);
+      sb.input.focus();
+      sb.input.select();
+      return;
+    }
+    const rect = from && from.getBoundingClientRect();
+    people.set(r.id, { name: r.name, photo: r.photo });
+    picks[res.pos] = r.id;
+    D.personFilms(r.id).catch(() => {}); // warm the cache for scoring
+    sb.clear();
     renderBoard();
+    flyIn(res.pos, rect);
+    sb.say(r.name + ' added as ' + slots.find((x) => x.pos === res.pos).label.toLowerCase() + '.');
+    sb.input.focus();
+    save();
+  }
+  function flyIn(pos, from) {
+    const cell = board.children[pos];
+    if (!cell || reduced() || !cell.animate) return;
+    if (!from || !from.width) {
+      cell.animate([{ transform: 'scale(.9)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.2,.7,.2,1)' });
+      return;
+    }
+    const to = cell.getBoundingClientRect();
+    cell.style.zIndex = 7;
+    cell.style.transformOrigin = '0 0';
+    const a = cell.animate([
+      { transform: 'translate(' + (from.left - to.left) + 'px,' + (from.top - to.top) + 'px) scale(' + from.width / to.width + ')', opacity: 0.6 },
+      { transform: 'none', opacity: 1 },
+    ], { duration: 420, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    a.onfinish = a.oncancel = () => {
+      cell.style.zIndex = '';
+      cell.style.transformOrigin = '';
+    };
+  }
+  function remove(pos) {
+    const pid = picks[pos];
+    delete picks[pos];
+    renderBoard();
+    sb.say('Removed ' + who(pid).name + '.');
+    board.children[pos]?.focus();
+    save();
   }
 
-  function recallSheet(s) {
-    const current = picks[s.pos];
-    openSheet(s.label + ' · ' + (recall.indexOf(s) + 1) + ' of ' + recall.length, (body) => {
-      if (current != null) {
-        const row = el('div', 'cr-current');
-        const rm = el('button', 'cr-ghost', 'Remove');
-        rm.type = 'button';
-        rm.onclick = () => {
-          place(s, null);
-          closeSheet();
-        };
-        row.append(face(who(current).name, who(current).photo, 'cr-res-f', 'w92'), el('span', 'cr-res-n', who(current).name), rm);
-        body.append(row);
-      }
-      const hint = s.role === 'Director' ? 'Search a director of a film with ' + anchor.name : 'Search an actor who worked with ' + anchor.name;
-      const field = searchField(hint, (r, say) => {
-        const crew = Object.entries(picks).filter(([pos, v]) => +pos !== s.pos && v != null).map(([, v]) => v);
-        const why = validatePick(s, r.id, { anchor, collab, crew, anchorName: anchor.name });
-        if (why) return say(why + ' Choose again.');
-        place(s, r.id, { name: r.name, photo: r.photo });
-        closeSheet();
-      });
-      body.append(field.root);
+  /* hints */
+  const hintNext = () => nextHint({ targets: hintTargets, picked: new Set(Object.values(picks)), hints, filmsOf: (pid) => sharedFilms(anchor, pid, 'Actor') });
+  function renderHints() {
+    const left = WEIGHTS.hintMax - hints.length;
+    const can = !!hintNext();
+    [hintBtn, hintBtnM].forEach((b) => {
+      b.textContent = left ? 'Hint · ' + left + ' left · −' + WEIGHTS.hintCost + ' pts' : 'No hints left';
+      b.disabled = !can;
     });
+    hintCell.classList.toggle('cr-has-hints', hints.length > 0);
+    const found = foundHints(hints, picks);
+    hintList.replaceChildren(...hints.map((h, i) => {
+      const c = el('div', 'cr-hcard' + (found[i] ? ' cr-found' : ''));
+      const t = el('div', 'cr-hc-t');
+      const film = el('p', 'cr-hc-film');
+      film.append(el('span', 'cr-rc-title', h.film.title), ', ' + h.film.year);
+      const top = el('p', 'cr-hc-top');
+      top.append(el('span', 'lab cr-hc-n', 'Hint ' + (i + 1)));
+      if (found[i]) top.append(el('span', 'cr-tag cr-tag-found', 'Found'));
+      t.append(top, film, el('p', 'cr-hc-clue', 'One of ' + anchor.name + '’s closest collaborators was in this film.'));
+      c.append(poster(h.film.poster), t);
+      return c;
+    }));
   }
-
-  function bonusSheet(s) {
-    openSheet('Bonus · ' + s.label, async (body) => {
-      body.append(el('p', 'cr-sh-note', 'Who has scored the most of ' + anchor.name + '’s films' + (s.kind === 'dp' ? ' as cinematographer' : '') + '? One of these four. Skipping costs nothing.'));
-      const list = el('div', 'cr-options');
-      list.append(...[0, 1, 2, 3].map(() => el('div', 'cr-opt-skel')));
-      body.append(list);
-      let ids;
-      try {
-        ids = await bonusChoices(s);
-      } catch (e) {
-        list.replaceChildren(el('p', 'cr-msg', 'Couldn’t load the options: ' + e.message));
-        return;
-      }
-      if (!list.isConnected) return;
-      list.replaceChildren(...ids.map((id) => {
-        const b = el('button', 'cr-res cr-option');
-        b.type = 'button';
-        b.setAttribute('aria-pressed', String(picks[s.pos] === id));
-        b.append(face(who(id).name, who(id).photo, 'cr-res-f', 'w92'), el('span', 'cr-res-n', who(id).name));
-        b.onclick = () => {
-          const crew = Object.entries(picks).filter(([pos, v]) => +pos !== s.pos && v != null).map(([, v]) => v);
-          if (crew.includes(id)) return;
-          place(s, id);
-          closeSheet();
-        };
-        return b;
-      }));
-      const skip = el('button', 'cr-ghost cr-skip', picks[s.pos] != null ? 'Clear this slot' : 'Skip this slot');
-      skip.type = 'button';
-      skip.onclick = () => {
-        place(s, null);
-        closeSheet();
-      };
-      body.append(skip);
-    });
-  }
+  const useHint = () => {
+    const h = hintNext();
+    if (!h) return;
+    hints.push(h);
+    renderHints();
+    save();
+    sb.say('Hint ' + hints.length + ': ' + h.film.title + ', ' + h.film.year + '.');
+    const card = hintList.lastChild;
+    if (card && hintBtnM.offsetParent) card.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' });
+  };
+  hintBtn.onclick = useHint;
+  hintBtnM.onclick = useHint;
 
   submit.onclick = async () => {
     if (submit.disabled) return;
     submit.disabled = true;
     submit.textContent = 'Scoring…';
-    board.querySelectorAll('button').forEach((b) => (b.disabled = true));
     try {
       await reveal(true);
-    } catch (e) {
+    } catch {
       submit.textContent = 'Submit crew';
-      submit.disabled = false;
       renderBoard();
-      count.textContent = 'Scoring failed: ' + e.message + '. Try again.';
+      count.textContent = 'Scoring didn’t work. Try again.';
       return;
     }
-    if (saveKey) {
-      try {
-        const keep = {};
-        Object.values(picks).forEach((pid) => pid != null && (keep[pid] = who(pid)));
-        localStorage.setItem(saveKey, JSON.stringify({ anchorId: anchor.id, picks, people: keep }));
-      } catch {}
-    }
+    save(true);
   };
 
-  /* score the player and the benchmark, then reveal slot by slot */
+  /* score the player and the benchmark, then reveal square by square */
   async function reveal(animate) {
-    const bench = benchmarkPicks(slots, collab, anchor.names);
     const all = [...Object.values(picks), ...Object.values(bench)].filter((x) => x != null);
     const links = D.linkGetter(await D.hiddenLinks(all, anchor));
-    const scoredPicks = { ...picks };
-    slots.forEach((s) => (scoredPicks[s.pos] = picks[s.pos] ?? null));
-    const mine = scoreCrew({ slots, picks: scoredPicks, collab, topActors, answers, links });
-    const theirs = scoreCrew({ slots, picks: bench, collab, topActors, answers, links });
+    const full = {};
+    slots.forEach((s) => (full[s.pos] = picks[s.pos] ?? null));
+    const mine = scoreCrew({ slots, picks: full, collab, topActors, hints: hints.length, links });
+    const theirs = scoreCrew({ slots, picks: bench, collab, topActors, links });
     const pct = percentOf(mine.total, theirs.total);
-    bar.remove();
+    play.classList.add('cr-done');
     renderResultBoard(board, mine, animate);
-    result.replaceChildren();
-    const score = el('section', 'band cr-score');
-    const big = el('p', 'cr-total');
-    big.append(el('span', 'cr-pts', String(mine.total)), el('span', 'cr-unit', ' pts'));
-    const vs = el('p', 'cr-vs', pct > 100 ? 'Beat the benchmark: ' + pct + '% of the strongest crew we found (' + theirs.total + ' pts)' : pct + '% of the strongest crew we found (' + theirs.total + ' pts)');
-    score.append(el('p', 'lab cr-eyebrow', 'Your crew'), big, vs);
-    if (pct > 100) score.classList.add('cr-beat');
-    result.append(score, receipts(mine), benchBlock(theirs), shareBlock(mine, pct));
+    const panel = el('div', 'cr-panel-res');
+    panel.append(scoreBlock(mine, theirs, pct), shareBlock(mine, pct));
+    play.replaceChildren(boardCell, panel);
+    result.replaceChildren(receipts(mine), benchBlock(theirs));
     if (animate && !reduced()) {
-      const n = 8 * 160 + 200;
-      result.classList.add('cr-later');
-      result.style.animationDelay = n + 'ms';
+      [panel, result].forEach((x) => {
+        x.classList.add('cr-later');
+        x.style.animationDelay = 8 * 160 + 200 + 'ms';
+      });
     }
   }
 
   function tileFor(r, s) {
-    const c = el('div', 'cr-cell cr-tile' + (s.bonus ? ' cr-bonus' : '') + (r.pid == null ? ' cr-miss' : ''));
+    const c = el('div', 'cr-cell cr-tile ' + (s.core ? 'cr-core' : 'cr-extra') + (r.pid == null ? ' cr-miss' : ''));
     if (r.pid == null) {
-      c.append(el('span', 'cr-plus', '–'), el('span', 'lab cr-role', s.label + (s.bonus ? ' · skipped' : '')));
+      c.append(el('span', 'cr-plus', '–'), el('span', 'lab cr-role', s.label), el('span', 'cr-opt', 'Empty'));
       return c;
     }
     const p = who(r.pid);
     const tags = el('span', 'cr-tags');
     if (r.linked) tags.append(el('span', 'cr-tag cr-tag-link', 'Hidden link'));
     if (r.deepCut) tags.append(el('span', 'cr-tag', 'Deep cut'));
-    if (r.correct === false) tags.append(el('span', 'cr-tag cr-tag-off', 'Decoy'));
     /* the badge alone in the corner; labels replace the role line in the caption (the board position says the role) */
     c.append(face(p.name, p.photo), el('span', 'cr-pts-b', '+' + r.points), el('span', 'cr-cap'));
     c.lastChild.append(tags.childNodes.length ? tags : el('span', 'lab cr-role', s.label), el('span', 'cr-name', p.name));
-    c.setAttribute('aria-label', s.label + ': ' + p.name + ', ' + r.points + ' points' + (r.linked ? ', hidden link' : '') + (r.deepCut ? ', deep cut' : '') + (r.correct === false ? ', decoy' : ''));
+    c.setAttribute('role', 'img');
+    c.setAttribute('aria-label', s.label + ': ' + p.name + ', ' + r.points + ' points' + (r.linked ? ', hidden link' : '') + (r.deepCut ? ', deep cut' : ''));
     return c;
   }
   function renderResultBoard(target, res, animate) {
-    target.replaceChildren();
     target.classList.add('cr-done');
     let i = 0;
-    for (let pos = 0; pos < 9; pos++) {
-      let c;
-      if (pos === 4) {
-        c = el('div', 'cr-cell cr-anchor');
-        c.append(face(anchor.name, anchor.photo, 'cr-face', 'h632'), el('span', 'cr-cap'));
-        c.lastChild.append(el('span', 'lab cr-role', kind === 'director' ? 'Director' : 'Anchor'), el('span', 'cr-name', anchor.name));
-      } else {
-        const s = slots.find((x) => x.pos === pos);
-        c = tileFor(res.slots.find((r) => r.pos === pos), s);
-        if (animate && !reduced()) {
-          c.classList.add('cr-rev');
-          c.style.animationDelay = i++ * 160 + 'ms';
-        }
+    target.replaceChildren(...Array.from({ length: 9 }, (_, pos) => {
+      if (pos === 4) return anchorCell();
+      const c = tileFor(res.slots.find((r) => r.pos === pos), slots.find((x) => x.pos === pos));
+      if (animate && !reduced()) {
+        c.classList.add('cr-rev');
+        c.style.animationDelay = i++ * 160 + 'ms';
       }
-      target.append(c);
-    }
+      return c;
+    }));
+  }
+
+  function scoreBlock(mine, theirs, pct) {
+    const sec = el('div', 'cr-score');
+    const big = el('p', 'cr-total');
+    big.append(el('span', 'cr-pts', String(mine.total)), el('span', 'cr-unit', ' pts'));
+    const vs = el('p', 'cr-vs', (pct > 100 ? 'Beat the benchmark: ' : '') + pct + '% of the strongest crew we found (' + theirs.total + ' pts)');
+    const sum = (k) => mine.slots.reduce((s, r) => s + r[k], 0);
+    const rows = el('dl', 'cr-parts');
+    [
+      ['Films together', '+' + sum('base')],
+      ['Hidden links', '+' + mine.links.reduce((s, l) => s + l.points, 0)],
+      ['Deep cuts', '+' + sum('deepCut')],
+      ['Hints', hints.length ? '−' + mine.hintCost : '0'],
+    ].forEach(([k, v]) => rows.append(el('dt', '', k), el('dd', '', v)));
+    sec.append(el('p', 'lab cr-eyebrow', 'Your crew'), big, vs, rows);
+    if (pct > 100) sec.classList.add('cr-beat');
+    return sec;
   }
 
   function receipts(res) {
@@ -490,17 +572,9 @@ async function game(main, opts) {
       pair.append(h);
       l.films.forEach((f) => {
         const r = el('div', 'cr-receipt');
-        const poster = el('span', 'cr-poster');
-        if (f.poster) {
-          const i = el('img');
-          i.src = img(f.poster, 'w92');
-          i.alt = '';
-          i.loading = 'lazy';
-          poster.append(i);
-        }
         const t = el('p', 'cr-rc-t');
         t.append('Also together in ', el('span', 'cr-rc-title', f.title), ', ' + f.year);
-        r.append(poster, t);
+        r.append(poster(f.poster), t);
         pair.append(r);
       });
       sec.append(pair);
@@ -510,7 +584,7 @@ async function game(main, opts) {
 
   function benchBlock(res) {
     const sec = el('section', 'band cr-bench');
-    sec.append(el('h2', 'sec-h', 'The strongest crew we found'), el('p', 'cr-sub', anchor.name + '’s most frequent collaborators in each slot, scored by the same rules: ' + res.total + ' pts.'));
+    sec.append(el('h2', 'sec-h', 'The strongest crew we found'), el('p', 'cr-sub', anchor.name + '’s closest well-known collaborators, one per square, scored by the same rules: ' + res.total + ' pts.'));
     const b = el('div', 'cr-board cr-board-sm');
     renderResultBoard(b, res, false);
     sec.append(b);
@@ -518,8 +592,8 @@ async function game(main, opts) {
   }
 
   function shareBlock(res, pct) {
-    const sec = el('section', 'band cr-share');
-    const text = shareText({ number: mode === 'daily' ? number : null, total: res.total, percent: pct, result: res });
+    const sec = el('div', 'cr-share');
+    const text = shareText({ number: mode === 'daily' ? number : null, total: res.total, percent: pct, result: res, hints: hints.length });
     const pre = el('pre', 'cr-share-t', text);
     const copy = el('button', 'cr-submit', 'Copy result');
     copy.type = 'button';
@@ -540,21 +614,21 @@ async function game(main, opts) {
     const row = el('div', 'cr-share-row');
     row.append(copy, done);
     if (mode === 'play') {
-      const again = el('a', 'mc-link cr-again', 'Play again →');
-      again.href = '#/crew/play';
-      row.append(again);
+      const a = el('a', 'mc-link cr-again', 'Play again →');
+      a.href = '#/crew/play';
+      row.append(a);
     }
-    sec.append(el('h2', 'sec-h', 'Share'), pre, row);
+    sec.append(el('h2', 'lab cr-eyebrow', 'Share'), pre, row);
     return sec;
   }
 
-  if (saved) {
-    renderBoard();
+  renderBoard();
+  if (saved && saved.done) {
     submit.disabled = true;
     try {
       await reveal(false);
-    } catch (e) {
-      count.textContent = 'Couldn’t score your saved crew: ' + e.message;
+    } catch {
+      count.textContent = 'Couldn’t score your saved crew. Reload to try again.';
     }
-  } else renderBoard();
+  }
 }

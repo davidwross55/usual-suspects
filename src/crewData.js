@@ -7,12 +7,16 @@
  * Cost for one game: the anchor's /movie_credits plus one /movie/{id}?append_to_response=credits per counted film
  * (the same call, and so the same cache, as a profile page: ~20-120 films); then at submit, one /movie_credits per
  * pick and benchmark member (at most 16) and a light /movie/{id} runtime check for the few films that could be
- * hidden links (at most linkCap per pair are needed). Intersections are Set lookups in memory.
+ * hidden links (at most linkCap per pair are needed). Intersections are Set lookups in memory. The well-known check
+ * (wellKnownRanked) reads /movie_credits for the top candidates per role until each square has someone: usually
+ * 10-20 calls, the same ones scoring needs later.
  */
 import { filmRoles, isCountedCast, isCountedCrew, isShort, KEY_JOBS } from './pairings.js';
-import { WEIGHTS, decoyCandidates } from './crew.js';
+import { WEIGHTS, candidates, knownForVotes, wellKnownScore, isWellKnown } from './crew.js';
 
 export const MIN_VOTES = 50;
+const MAX_CHECK = 40; // candidates read per role at most
+export const SCORE_JOBS = ['Original Music Composer', 'Composer'];
 
 export function crewData(api, { today = new Date().toISOString().slice(0, 10), concurrency = 6 } = {}) {
   const counted = (x) => x.release_date && x.release_date <= today && (x.vote_count || 0) >= MIN_VOTES && !(x.genre_ids || []).includes(99);
@@ -41,9 +45,13 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
 
   /*
    * The anchor's counted films with everyone's roles on them:
-   * { id, name, photo, dept, from, to, films: [{ id, title, year, poster, people: Map(pid -> Set of roles) }],
+   * { id, name, photo, dept, gender, from, to,
+   *   films: [{ id, title, year, poster, votes, people: Map(pid -> Set of roles) }],
    *   allFilmIds: Set (every film with any credit, any votes: "the anchor was part of it"),
-   *   names: Map, photos: Map }.
+   *   names, photos, pops (TMDB popularity from the credits), jobs: Map(pid -> Map(job -> films)) (every credit on
+   *   the counted films, counted or not: says "works on X's films as an editor") }.
+   * Roles add two markers to the counted ones: 'Top10' (billed in the top 10 of the cast) and 'Score' (credited as
+   * "Original Music Composer" or "Composer", not just "Music"); the benchmark uses them.
    */
   async function anchorIndex(pid, onProgress = () => {}) {
     const [p, mc, mine] = await Promise.all([person(pid), credits(pid), personFilms(pid)]);
@@ -51,6 +59,8 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
     const films = [];
     const names = new Map([[p.id, p.name]]);
     const photos = new Map([[p.id, p.profile_path || null]]);
+    const pops = new Map([[p.id, p.popularity || 0]]);
+    const jobs = new Map();
     let done = 0;
     await pool(list, async (f) => {
       let d;
@@ -65,18 +75,34 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
       const roles = filmRoles(d);
       if (!roles.has(p.id)) return;
       const people = new Map();
-      roles.forEach((r, id) => people.set(id, r.roles));
+      roles.forEach((r, id) => people.set(id, new Set(r.roles)));
       const cr = d.credits || {};
-      [...(cr.cast || []), ...(cr.crew || [])].forEach((c) => {
+      (cr.cast || []).forEach((c) => {
+        if ((c.order ?? 99) < 10 && people.get(c.id)?.has('Actor')) people.get(c.id).add('Top10');
+      });
+      (cr.crew || []).forEach((c) => {
+        if (SCORE_JOBS.includes(c.job) && people.has(c.id)) people.get(c.id).add('Score');
+      });
+      const seen = new Map();
+      [...(cr.cast || []).map((c) => ({ ...c, job: isCountedCast(c) ? 'Actor' : null })), ...(cr.crew || [])].forEach((c) => {
         if (!names.has(c.id)) names.set(c.id, c.name);
         if (!photos.get(c.id) && c.profile_path) photos.set(c.id, c.profile_path);
+        if (c.popularity != null) pops.set(c.id, c.popularity);
+        if (!c.job) return;
+        if (!seen.has(c.id)) seen.set(c.id, new Set());
+        seen.get(c.id).add(c.job);
+      });
+      seen.forEach((set, id) => {
+        if (!jobs.has(id)) jobs.set(id, new Map());
+        const m = jobs.get(id);
+        set.forEach((j) => m.set(j, (m.get(j) || 0) + 1));
       });
       films.push({ ...f, people });
     });
     films.sort((a, b) => a.date.localeCompare(b.date));
     const years = films.map((f) => f.year);
     const allFilmIds = new Set([...(mc.cast || []), ...(mc.crew || [])].map((x) => x.id));
-    return { id: p.id, name: p.name, photo: p.profile_path || null, dept: p.known_for_department, from: Math.min(...years), to: Math.max(...years), films, allFilmIds, names, photos };
+    return { id: p.id, name: p.name, photo: p.profile_path || null, dept: p.known_for_department, gender: p.gender || 0, from: Math.min(...years), to: Math.max(...years), films, allFilmIds, names, photos, pops, jobs };
   }
 
   const shortCache = new Map();
@@ -111,26 +137,40 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
   const linkGetter = (map) => (a, b) => map.get(Math.min(a, b) + '-' + Math.max(a, b)) || [];
 
   /*
-   * Three decoys for a bonus slot: candidates from the role's pool (decoyCandidates), each checked against the
-   * anchor's full credits (any film, any votes) so a decoy has never worked with the anchor.
+   * The anchor's well-known collaborators per role, best first (the benchmark, deep cuts and hint targets):
+   * candidates() in rank order, each scored with wellKnownScore against ref (crewData.json's wellKnown), checked in
+   * order until `need[role]` pass (and no one left ties the last of them) or MAX_CHECK candidates have been read.
+   * Order: films together in the role, then the well-known score (a tie goes to the more recognizable person). Returns { [role]: [pid, …] } and the
+   * scores (Map pid -> score) for reporting.
    */
-  async function decoys(rolePool, anchor, collab, seed, n = 3) {
-    const worked = new Set(collab.keys());
-    worked.add(anchor.id);
-    const out = [];
-    for (const c of decoyCandidates(rolePool, anchor, worked, seed)) {
-      if (out.length >= n) break;
-      let mc;
-      try {
-        mc = await credits(c.id);
-      } catch {
-        continue;
+  async function wellKnownRanked(anchor, collab, ref, need) {
+    const out = {};
+    const scores = new Map();
+    await Promise.all(Object.keys(need).map(async (role) => {
+      const list = candidates(collab, role, anchor.names);
+      const ok = [];
+      /* keep reading past `need` while the next candidate ties the last one needed on films in the role, so a tie
+         goes to the better-known person */
+      const more = (i) => ok.length < need[role] || (list[i] && list[i].inRole >= ok[need[role] - 1].inRole);
+      for (let i = 0; i < Math.min(list.length, MAX_CHECK) && more(i); i += concurrency) {
+        const batch = list.slice(i, i + concurrency);
+        const res = await Promise.all(batch.map(async (p) => {
+          try {
+            const kv = knownForVotes(await credits(p.id), role, ref.decades, today);
+            return wellKnownScore({ pop: anchor.pops.get(p.id) || 0, kv }, role, ref);
+          } catch {
+            return -1;
+          }
+        }));
+        batch.forEach((p, k) => {
+          scores.set(p.id + ':' + role, res[k]);
+          if (isWellKnown(res[k], role)) ok.push(p);
+        });
       }
-      if ([...(mc.cast || []), ...(mc.crew || [])].some((x) => anchor.allFilmIds.has(x.id))) continue;
-      out.push(c);
-    }
-    return out;
+      out[role] = ok.sort((a, b) => b.inRole - a.inRole || scores.get(b.id + ':' + role) - scores.get(a.id + ':' + role)).map((p) => p.id);
+    }));
+    return { ranked: out, scores };
   }
 
-  return { personFilms, anchorIndex, hiddenLinks, linkGetter, decoys, person };
+  return { personFilms, anchorIndex, hiddenLinks, linkGetter, wellKnownRanked, person };
 }
