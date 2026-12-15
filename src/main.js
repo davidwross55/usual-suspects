@@ -4,6 +4,7 @@ import { APP_NAME, DEMO, RULES } from './config.js';
 import { search, getProfile, sharedProjects, personPhoto } from './data.js';
 import { img } from './tmdb.js';
 import { draw, hero, stripFrame, fitName, renderPairDrawer, headshot } from './grid.js';
+import { crewPage } from './crewPage.js';
 import { attachMenu, closeAllMenus } from './menu.js';
 import { mobile, lockScroll, scrim, resetSheets } from './sheet.js';
 import { TRY, TAGLINE, FEATURED_POOL, FEATURED_PINS } from './featured.js';
@@ -386,7 +387,9 @@ function landing(params = new URLSearchParams()) {
   nav.setAttribute('aria-label', 'Site');
   const tLink = el('a', 'mc-link hnav-link', 'Top connections ↓'); // jumps to the Top connections band
   tLink.href = '#/';
-  nav.append(logoCell(), tLink); // the link sits at the header's right end
+  const play = el('a', 'mc-link hnav-link hnav-play', 'Play'); // the crew game, quietly, before Top connections
+  play.href = '#/crew';
+  nav.append(logoCell(), play, tLink); // the links sit at the header's right end
 
   /* Two ruled bands: the title cell (headline + tagline), then search | Featured connections. */
   const main = el('main', 'home');
@@ -1014,13 +1017,18 @@ function route() {
   closeAllMenus();
   const m = location.hash.match(/^#\/p\/([^?]+)(?:\?(.*))?$/);
   const q = location.hash.match(/^#?\/?\?(.*)$/);
+  const crew = location.hash.match(/^#\/crew(?:\/play(?:\/(\d+))?)?\/?$/);
   /* Back/forward between Top connections choices: the homepage stays; only the selects and rows change. */
-  if (!m && homeSync) return homeSync(new URLSearchParams(q ? q[1] : ''));
+  if (!m && !crew && homeSync) return homeSync(new URLSearchParams(q ? q[1] : ''));
   homeSync = null;
   onEsc = null;
   window.onscroll = null;
   resetSheets();
-  if (m) {
+  if (crew) {
+    state.token++;
+    window.scrollTo(0, 0);
+    crewPage({ shell, footer, logoCell, appName: APP_NAME }, /\/play/.test(location.hash) ? 'play' : 'daily', crew[1] || null);
+  } else if (m) {
     state.order = new URLSearchParams(m[2] || '').get('order') === 'pop' ? 'pop' : 'chrono';
     profilePage(decodeURIComponent(m[1]));
   }

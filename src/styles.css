@@ -60,6 +60,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* Nav link: primary colour and a ↓ (it jumps down the page); hover is the shared .mc-link purple + drawn underline.
    No static underline: that is reserved for the active page. 3px above and below gives the underline room. */
 .hnav-link { align-self: center; margin: 0 32px 0 auto; padding: 3px 0; color: var(--text); } /* right end, on the nav's 32px padding */
+.hnav-play { margin-right: 32px; } /* "Play" (the crew game) sits just before Top connections */
+.hnav-play + .hnav-link { margin-left: 0; }
 /* Logo cell (both headers): 32px gutter, the icon, 32px gutter, then a full-height hairline. The cell is as tall as
    the header (20 + 32 + 20 = 72px plus the rule on the homepage; 21 + 32 + 21 on profiles). */
 .logo-cell { flex: none; display: flex; align-items: center; padding: 20px 32px; border-right: 1px solid var(--line); }
@@ -543,6 +545,7 @@ html.sheet-lock, html.sheet-lock body { overflow: hidden; overscroll-behavior: n
 
   /* B. homepage */
   .hnav-link { margin-right: var(--gx); display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
+  .hnav-play { margin-right: 24px; }
   .home-head { padding-left: var(--gx); padding-right: var(--gx); }
   .home-search { padding: 36px 0; }
   .home-search .sb-big .sf { padding-left: var(--gx); padding-right: var(--gx); }
