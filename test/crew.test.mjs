@@ -2,16 +2,18 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  WEIGHTS, WELL_KNOWN, slotsFor, anchorKind, boardRoles, collaborators, rankRole, candidates, closedRoles, placePick,
-  pickMessage, mainJob, scoreCrew, benchmarkPicks, percentOf, nextHint, foundHints, sharedFilms, knownForVotes,
-  wellKnownScore, isWellKnown, quantiles, below, dailyAnchor, dailyEligible, crewNumber, shareText, CREW_EPOCH,
+  WEIGHTS, WELL_KNOWN, FLEX_ROLES, slotsFor, anchorKind, boardRoles, collaborators, rankRole, candidates, placePick,
+  placedRole, pickMessage, mainJob, removePick, swapsLeft, livePoints, scoreCrew, liveTotal, breakdown, connectorsFor,
+  benchmarkPicks, percentOf, nextHint, foundHints, sharedFilms, knownForVotes, wellKnownScore, isWellKnown, quantiles,
+  below, dailyAnchor, dailyEligible, playAgainAnchor, crewNumber, shareText, resultMeta, CREW_EPOCH, DAILY_MIN_BENCH,
+  SHARE_URL,
 } from '../src/crew.js';
-import { crewData } from '../src/crewData.js';
+import { crewData, flexCandidates } from '../src/crewData.js';
 
 /* ---------- a small anchor: director 1 ----------
-   actors 10-17 (10 in 14 films, 11..15 in 7..3, 16 in 2, 17 in 1); 18 an editor; 30 a composer ("Original Music
-   Composer"), 31 credited only for "Music"; 40 a cinematographer; 50 acted twice and composed twice (a tie);
-   51 acted once and composed three times. */
+   actors 10-17 (10 in 14 films, 11..15 in 7..3, 16 in 2, 17 in 1); 18 an editor, 19 a producer, 20 a writer;
+   30 a composer ("Original Music Composer"), 31 credited only for "Music"; 40 a cinematographer; 50 acted twice
+   and composed twice (a tie); 51 acted once and composed three times. */
 const roles = (...r) => new Set(r);
 const film = (id, people) => ({ id, title: 'F' + id, year: 1990 + id - 100, poster: 'p' + id, votes: 1000 + id, people: new Map([[1, roles('Director')], ...people]) });
 const films = [];
@@ -20,6 +22,9 @@ for (let i = 0; i < 14; i++) films.push(film(100 + i, [[10, roles('Actor', 'Top1
   for (let i = 0; i < n; i++) films[i].people.set(pid, roles('Actor', 'Top10'));
 });
 films[0].people.set(18, roles('Editor'));
+films[0].people.set(19, roles('Producer'));
+films[1].people.set(20, roles('Writer'));
+films[2].people.set(20, roles('Writer'));
 films[1].people.set(31, roles('Composer'));
 films[2].people.set(31, roles('Composer'));
 films[3].people.set(50, roles('Actor', 'Composer'));
@@ -33,18 +38,19 @@ const collab = collaborators(anchor);
 const slots = slotsFor('director');
 const aSlots = slotsFor('actor');
 
-/* modes: fill order, core squares, roles */
+/* slots: fill order, core squares, Flex */
 assert.equal(anchorKind('Directing'), 'director');
 assert.equal(anchorKind('Acting'), 'actor');
 assert.equal(anchorKind('Sound'), null);
-assert.deepEqual(slots.map((s) => s.pos), [1, 5, 7, 3, 0, 2, 6, 8], 'actors top, right, bottom, left, then top-left, top-right; composer and DP at the bottom corners');
-assert.deepEqual(slots.filter((s) => s.core).map((s) => s.pos), [1, 5, 7, 3], 'the four core squares');
-assert.deepEqual(slots.map((s) => s.label), ['Actor', 'Actor', 'Actor', 'Actor', 'Extra actor', 'Extra actor', 'Composer', 'Cinematographer']);
-assert.ok(!slots.some((s) => s.pos === 4), 'the anchor sits in the center');
-assert.deepEqual(aSlots.filter((s) => s.core).map((s) => s.kind), ['director', 'costar', 'costar', 'costar'], 'actor anchor: director first, then three co-stars');
-assert.deepEqual(aSlots.filter((s) => !s.core).map((s) => [s.pos, s.label]), [[0, 'Extra co-star'], [2, 'Extra co-star'], [6, 'Composer'], [8, 'Cinematographer']]);
-assert.deepEqual(boardRoles(slots), ['Actor', 'Composer', 'Cinematographer']);
-assert.deepEqual(boardRoles(aSlots), ['Director', 'Actor', 'Composer', 'Cinematographer']);
+assert.deepEqual(slots.map((s) => s.pos), [1, 5, 7, 3, 0, 2, 6, 8], 'actors top, right, bottom, left, then top-left, top-right; Flex crew at the bottom corners');
+assert.deepEqual(slots.filter((s) => s.core).map((s) => s.pos), [1, 5, 7, 3], 'the four core actor squares');
+assert.deepEqual(slots.map((s) => s.label), ['Actor', 'Actor', 'Actor', 'Actor', 'Extra actor', 'Extra actor', 'Flex crew', 'Flex crew']);
+assert.ok(!slots.some((s) => s.pos === 4), 'the center is the score card');
+assert.deepEqual(aSlots.filter((s) => s.core).map((s) => [s.pos, s.kind]), [[1, 'costar'], [5, 'costar'], [7, 'costar'], [3, 'costar']], 'actor anchor: four core co-stars');
+assert.deepEqual(aSlots.filter((s) => !s.core).map((s) => [s.pos, s.label]), [[0, 'Extra co-star'], [2, 'Extra co-star'], [6, 'Director'], [8, 'Flex crew']], 'two extra co-stars, the director bonus bottom-left, one Flex bottom-right');
+assert.deepEqual(boardRoles(slots), ['Actor', ...FLEX_ROLES]);
+assert.deepEqual(FLEX_ROLES, ['Composer', 'Cinematographer', 'Editor', 'Writer', 'Producer']);
+assert.deepEqual(boardRoles(aSlots), ['Actor', 'Director', ...FLEX_ROLES]);
 
 /* auto-placement: order, roles, removal and refill, full squares */
 const place = (picks, pid, extra = {}) => placePick({ slots, picks, pid, anchorId: 1, collab, ...extra });
@@ -54,29 +60,54 @@ for (const [pid, pos] of [[10, 1], [11, 5], [12, 7], [13, 3], [14, 0], [15, 2]])
   assert.deepEqual(r, { pos, role: 'Actor' }, 'actor ' + pid + ' goes to ' + pos);
   picks[r.pos] = pid;
 }
-assert.deepEqual(place(picks, 16), { error: 'full', role: 'Actor' });
-assert.equal(pickMessage(place(picks, 16), { name: 'Sixteen', anchorName: 'Anchor', kind: 'director' }), 'Your actor squares are full. Remove someone to add Sixteen.');
-assert.equal(pickMessage({ error: 'full', role: 'Actor' }, { name: 'X', anchorName: 'A', kind: 'actor' }), 'Your co-star squares are full. Remove someone to add X.');
+assert.deepEqual(place(picks, 16), { error: 'full', role: 'Actor', group: 'Actor' });
+const fullMsg = (res, name, kind = 'director', swaps = 2) => pickMessage(res, { name, anchorName: 'Anchor', kind, swaps });
+assert.equal(fullMsg(place(picks, 16), 'Sixteen'), 'Your actor squares are full. Remove someone to add Sixteen.');
+assert.equal(fullMsg({ error: 'full', group: 'Actor' }, 'X', 'actor'), 'Your co-star squares are full. Remove someone to add X.');
+assert.equal(fullMsg({ error: 'full', group: 'Actor' }, 'X', 'director', 0), 'Your actor squares are full, and you have no swaps left.');
+assert.equal(fullMsg({ error: 'full', group: 'Flex' }, 'X'), 'Your Flex crew squares are full. Remove someone to add X.');
+assert.equal(fullMsg({ error: 'full', group: 'Flex' }, 'X', 'actor'), 'Your Flex crew square is full. Remove someone to add X.');
 delete picks[5]; // remove a core square
 assert.deepEqual(place(picks, 16), { pos: 5, role: 'Actor' }, 'the next pick fills the first empty square in order');
 delete picks[1];
 delete picks[0];
 assert.equal(place(picks, 17).pos, 1, 'a core square before an extra one');
-assert.deepEqual(place({}, 30), { pos: 6, role: 'Composer' }, 'a composer goes bottom-left');
-assert.deepEqual(place({}, 40), { pos: 8, role: 'Cinematographer' }, 'a cinematographer goes bottom-right');
+/* Flex: any crew credited with the anchor */
+assert.deepEqual(place({}, 30), { pos: 6, role: 'Composer' }, 'a composer goes to the first Flex square (bottom-left)');
+assert.deepEqual(place({ 6: 30 }, 40), { pos: 8, role: 'Cinematographer' }, 'a cinematographer to the next one (bottom-right)');
+assert.deepEqual(place({}, 18), { pos: 6, role: 'Editor' }, 'an editor fills a Flex square');
+assert.deepEqual(place({}, 19), { pos: 6, role: 'Producer' }, 'a producer fills a Flex square');
+assert.deepEqual(place({}, 20), { pos: 6, role: 'Writer' }, 'a writer fills a Flex square');
 assert.equal(place({}, 31).pos, 6, 'a "Music" credit still places a composer');
+assert.deepEqual(place({ 6: 30, 8: 40 }, 18), { error: 'full', role: 'Editor', group: 'Flex' });
+assert.equal(placedRole(slots.find((s) => s.pos === 6), collab, 51), 'Composer', 'a Flex square shows the role they have the most films in');
+/* roles and ties */
 assert.deepEqual(place({}, 51), { pos: 6, role: 'Composer' }, 'several roles: the one with the most films together');
-assert.deepEqual(place({}, 50), { pos: 5 - 4, role: 'Actor' }, 'a tie with free squares in both: the earlier board role (actor)');
-assert.deepEqual(place({ 6: 30 }, 50), { pos: 1, role: 'Actor' });
+assert.deepEqual(place({}, 50), { pos: 1, role: 'Actor' }, 'a tie with free squares in both: the earlier board role (actor)');
 const actorsFull = { 1: 10, 5: 11, 7: 12, 3: 13, 0: 14, 2: 15 };
 assert.deepEqual(place(actorsFull, 50), { pos: 6, role: 'Composer' }, 'a tie: the role with a free square wins');
-assert.deepEqual(place({ ...actorsFull, 6: 30 }, 50), { error: 'full', role: 'Actor' });
-assert.equal(pickMessage({ error: 'full', role: 'Composer' }, { name: 'Tie', anchorName: 'A', kind: 'director' }), 'Your composer square is full. Remove someone to add Tie.');
-/* the actor board: the director square */
+assert.deepEqual(place({ ...actorsFull, 6: 30, 8: 40 }, 50), { error: 'full', role: 'Actor', group: 'Actor' });
+/* the actor board: co-stars first, the director bonus square */
 const aAnchor = { id: 10, films };
 const aCollab = collaborators(aAnchor);
-assert.deepEqual(placePick({ slots: aSlots, picks: {}, pid: 1, anchorId: 10, collab: aCollab }), { pos: 1, role: 'Director' }, 'the director goes above the anchor');
-assert.equal(placePick({ slots: aSlots, picks: {}, pid: 11, anchorId: 10, collab: aCollab }).pos, 5, 'the first co-star goes right of the anchor');
+assert.deepEqual(placePick({ slots: aSlots, picks: {}, pid: 11, anchorId: 10, collab: aCollab }), { pos: 1, role: 'Actor' }, 'the first co-star goes above the anchor');
+assert.deepEqual(placePick({ slots: aSlots, picks: {}, pid: 1, anchorId: 10, collab: aCollab }), { pos: 6, role: 'Director' }, 'the director goes bottom-left');
+assert.deepEqual(placePick({ slots: aSlots, picks: {}, pid: 30, anchorId: 10, collab: aCollab }), { pos: 8, role: 'Composer' }, 'crew go to the one Flex square');
+
+/* swaps: placing is free; removing uses one; none left, nothing comes off */
+let st = { picks: { 1: 10, 5: 11 }, swapsUsed: 0 };
+assert.equal(swapsLeft(0), WEIGHTS.swaps);
+assert.equal(WEIGHTS.swaps, 3);
+assert.deepEqual(removePick(st, 7), { error: 'empty' });
+for (let i = 0; i < 3; i++) {
+  st = removePick(st, 1);
+  assert.ok(!st.error);
+  st.picks = { ...st.picks, 1: 10 }; // placing again is free: no swap used
+}
+assert.equal(st.swapsUsed, 3);
+assert.equal(swapsLeft(st.swapsUsed), 0);
+assert.deepEqual(removePick(st, 1), { error: 'noSwaps' }, 'at 0 swaps, placed people stay');
+assert.deepEqual(removePick({ picks: { 1: 10 }, swapsUsed: 1 }, 1), { picks: {}, swapsUsed: 2 });
 
 /* rejections and their messages */
 assert.deepEqual(place({}, 1), { error: 'anchor' });
@@ -84,17 +115,21 @@ assert.deepEqual(place({ 1: 11 }, 11), { error: 'duplicate' });
 assert.deepEqual(place({}, 77), { error: 'none' });
 const msg = (res, name) => pickMessage(res, { name, anchorName: 'Brian De Palma', kind: 'director' });
 assert.equal(msg(place({}, 77), 'Meryl Streep'), 'Meryl Streep isn’t part of Brian De Palma’s crew. Try someone else.');
-assert.deepEqual(place({}, 18, { jobs: new Map([['Editor', 1]]) }), { error: 'otherRole', job: 'editor' });
-assert.equal(msg(place({}, 18, { jobs: new Map([['Editor', 1]]) }), 'Paul Hirsch'), 'Paul Hirsch works on Brian De Palma’s films as an editor, but this crew is actors, a composer and a cinematographer. Try someone else.');
-assert.equal(msg(place({}, 19, { jobs: new Map([['Producer', 3], ['Executive Producer', 1], ['Screenplay', 2]]) }), 'Art Linson'), 'Art Linson works on Brian De Palma’s films as a producer, but this crew is actors, a composer and a cinematographer. Try someone else.', 'the main job, by films');
+assert.deepEqual(place({}, 21, { jobs: new Map([['Casting', 4]]) }), { error: 'otherRole', job: 'casting director' });
+assert.equal(msg(place({}, 21, { jobs: new Map([['Casting', 4]]) }), 'Lynn Stalmaster'), 'Lynn Stalmaster works on Brian De Palma’s films as a casting director, but this crew is actors and crew (composer, cinematographer, editor, writer or producer). Try someone else.');
+assert.equal(msg(place({}, 22, { jobs: new Map([['Executive Producer', 3], ['Sound', 1]]) }), 'Exec'), 'Exec works on Brian De Palma’s films as an executive producer, but this crew is actors and crew (composer, cinematographer, editor, writer or producer). Try someone else.', 'an executive producer is not a producer credit');
 assert.equal(mainJob(new Map([['Screenplay', 1], ['Story', 1], ['Producer', 2]])), 'writer', 'a tie between jobs goes to writer before producer');
 assert.equal(mainJob(new Map([['Actor', 2]])), null);
-assert.ok(!/vote|short|documentar/i.test([msg(place({}, 77), 'X'), msg({ error: 'otherRole', job: 'editor' }, 'X'), msg({ error: 'anchor' }, 'X'), msg({ error: 'duplicate' }, 'X')].join(' ')), 'no counting rules in player-facing copy');
-/* closed squares: nobody with 2+ films in the role */
-const thin = collaborators({ id: 1, films: films.slice(13) });
-assert.deepEqual([...closedRoles(slots, thin)], ['Composer', 'Cinematographer']);
-assert.deepEqual(placePick({ slots, picks: {}, pid: 30, anchorId: 1, collab: thin, closed: closedRoles(slots, thin) }), { error: 'closed', role: 'Composer' });
-assert.equal(closedRoles(slots, collab).size, 0);
+assert.equal(mainJob(new Map([['Production Design', 8]])), 'production designer');
+assert.equal(mainJob(new Map([['Novel', 2]])), 'source author', 'a source credit is not a writer credit (writers can fill Flex)');
+assert.ok(!/vote|short|documentar/i.test([msg(place({}, 77), 'X'), msg({ error: 'otherRole', job: 'casting director' }, 'X'), msg({ error: 'anchor' }, 'X'), msg({ error: 'duplicate' }, 'X')].join(' ')), 'no counting rules in player-facing copy');
+
+/* search results: no connection info (no counts, and known-for titles from the anchor's films are left out) */
+const hit = { name: 'Al Pacino', dept: 'Acting', known: ['Heat', 'The Godfather'], knownFor: [{ id: 949, media: 'movie', title: 'Heat' }, { id: 238, media: 'movie', title: 'The Godfather' }] };
+assert.equal(resultMeta(hit, new Set([949])), 'Acting · The Godfather');
+assert.equal(resultMeta(hit, new Set()), 'Acting · Heat, The Godfather');
+assert.ok(!/\d/.test(resultMeta(hit, new Set([949]))), 'never a number');
+assert.equal(resultMeta({ ...hit, knownFor: [{ id: 949, media: 'tv', title: 'Heat' }] }, new Set([949])), 'Acting · Heat', 'a TV id is not a film id');
 
 /* benchmark candidates: 2+ films in the role; actors billed in the top 10 on one; composers by score credits only */
 assert.deepEqual(rankRole(collab, 'Actor', names).slice(0, 3).map((p) => p.id), [10, 11, 12]);
@@ -126,14 +161,20 @@ assert.ok(isWellKnown(classicStar, 'Actor') && !isWellKnown(modernPeer, 'Actor')
 assert.equal(WELL_KNOWN.threshold.Actor, 0.6);
 
 /* daily eligibility and the built data */
-assert.ok(dailyEligible({ actors: 6 }) && !dailyEligible({ actors: 5 }));
+/* the quality gate: 6+ well-known actors AND a benchmark crew of 45+ points */
+assert.equal(DAILY_MIN_BENCH, 45);
+assert.ok(dailyEligible({ actors: 6, bench: 45 }));
+assert.ok(!dailyEligible({ actors: 5, bench: 80 }), 'too few well-known actors');
+assert.ok(!dailyEligible({ actors: 12, bench: 44 }), 'a benchmark under 45: "keeps coming back to" isn’t true enough');
 const data = JSON.parse(readFileSync(new URL('../src/crewData.json', import.meta.url)));
-assert.ok(data.daily.length >= 80, 'the daily list is built');
+assert.ok(data.daily.length >= 50, 'the daily list is built');
+assert.ok(data.daily.every((d) => d.bench >= DAILY_MIN_BENCH), 'every daily anchor passes the gate');
+assert.ok(!data.daily.some((d) => d.id === 638), 'Michael Mann (benchmark 30-35) is out');
 for (const [id, who] of [[2636, 'Alfred Hitchcock'], [5026, 'Akira Kurosawa'], [8500, 'John Ford'], [4415, 'Federico Fellini']]) assert.ok(data.daily.some((d) => d.id === id), who + ' is eligible: classic-era directors stay in');
-for (const r of ['Actor', 'Director', 'Composer', 'Cinematographer']) assert.equal(data.wellKnown.roles[r].kv.length, 101);
+for (const r of ['Actor', 'Director', 'Composer', 'Cinematographer', 'Editor', 'Writer', 'Producer']) assert.equal(data.wellKnown.roles[r].kv.length, 101);
 assert.ok(data.wellKnown.decades[1950] < data.wellKnown.decades[2010]);
 
-/* scoring: base cap 10, deep cut (outside the benchmark's top 5), hidden links, hints */
+/* scoring: base cap 10, deep cut (outside the benchmark's top 5), crossovers, hints */
 const top = [10, 11, 12, 13, 14, 15];
 const crew = { 1: 10, 5: 11, 7: 16, 3: 12, 0: 17, 2: null, 6: 30, 8: null };
 const none = scoreCrew({ slots, picks: crew, collab, topActors: top });
@@ -147,20 +188,37 @@ assert.equal(at(none, 6).base, 10, 'a composer scores films together like anyone
 assert.equal(at(none, 6).deepCut, 0, 'deep cuts are for actors');
 assert.equal(at(none, 2).points, 0, 'an empty optional square scores 0');
 assert.equal(none.total, 10 + 7 + (2 + 2) + 6 + 1 + 10);
-const shared = { '10-11': [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }], '11-12': [{ id: 6 }] };
-const links = (a, b) => shared[Math.min(a, b) + '-' + Math.max(a, b)] || [];
-const linked = scoreCrew({ slots, picks: crew, collab, topActors: top, links });
-assert.deepEqual(linked.links.map((l) => [l.a, l.b, l.points]), [[10, 11, 3], [11, 12, 1]], 'cap 3 per pair, once per pair');
-assert.equal(linked.links[0].films.length, 3, 'receipts: the films that scored');
-assert.equal(linked.total, none.total + 4);
-const hinted = scoreCrew({ slots, picks: crew, collab, topActors: top, links, hints: 2 });
+/* live points: what a square shows the moment it is placed */
+assert.equal(livePoints(collab, 10), 10, '14 films: +10 (capped)');
+assert.equal(livePoints(collab, 13), 5);
+assert.equal(livePoints(collab, 99), 0);
+assert.equal(livePoints(collab, 19), 1, 'a producer’s films together count for a Flex square');
+const pairs = { '10-11': [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }], '11-12': [{ id: 6 }] };
+const shared = (a, b) => pairs[Math.min(a, b) + '-' + Math.max(a, b)] || [];
+const crossed = scoreCrew({ slots, picks: crew, collab, topActors: top, shared });
+assert.deepEqual(crossed.crossovers.map((l) => [l.a, l.b, l.points]), [[10, 11, 3], [11, 12, 1]], 'crossovers: +1 per film, cap 3 per pair, once per pair');
+assert.equal(crossed.crossovers[0].films.length, 3, 'receipts: the films that scored');
+assert.equal(crossed.total, none.total + 4);
+assert.ok(at(crossed, 1).crossover && at(crossed, 5).crossover && !at(crossed, 6).crossover);
+/* connectors: one per crossover, between the two squares */
+assert.deepEqual(connectorsFor(crossed).map((c) => [c.from, c.to, c.points]), [[1, 5, 3], [5, 3, 1]]);
+assert.equal(connectorsFor(crossed)[0].films.length, 3, 'a connector carries its films ("Also together in …")');
+assert.deepEqual(connectorsFor(none), []);
+const hinted = scoreCrew({ slots, picks: crew, collab, topActors: top, shared, hints: 2 });
 assert.equal(hinted.hintCost, 4);
-assert.equal(hinted.total, linked.total - 2 * WEIGHTS.hintCost, 'each hint costs 2');
+assert.equal(hinted.total, crossed.total - 2 * WEIGHTS.hintCost, 'each hint costs 2');
 assert.equal(scoreCrew({ slots, picks: { 1: 17 }, collab, hints: 3 }).total, 0, 'never below 0');
+/* the live total: films together and crossovers, less hints; deep cuts only at results */
+assert.equal(liveTotal(hinted), hinted.total - WEIGHTS.deepCut, 'the deep cut (16) waits for the results');
+assert.equal(liveTotal(scoreCrew({ slots, picks: { 1: 17 }, collab, hints: 3 })), 0);
+/* the results breakdown in plain words */
+assert.deepEqual(breakdown(hinted).map((b) => b.text), ['Films together +' + (10 + 7 + 2 + 6 + 1 + 10), 'Crossovers +4', 'Deep cuts +2', 'Hints −4']);
+assert.equal(breakdown(hinted).reduce((s, b) => s + b.value, 0), hinted.total, 'the rows add up to the total');
 
 /* benchmark: per square the next well-known person in that role, no one twice */
-const bench = benchmarkPicks(slots, { Actor: [10, 11, 12, 13, 14, 15, 16], Composer: [30], Cinematographer: [] });
-assert.deepEqual(slots.map((s) => bench[s.pos]), [10, 11, 12, 13, 14, 15, 30, null], 'core actors first, then extras; an empty role stays empty');
+const bench = benchmarkPicks(slots, { Actor: [10, 11, 12, 13, 14, 15, 16], Flex: [30] });
+assert.deepEqual(slots.map((s) => bench[s.pos]), [10, 11, 12, 13, 14, 15, 30, null], 'core actors first, then extras; Flex from the Flex list; an empty square stays empty');
+assert.deepEqual(flexCandidates(collab, names).map((c) => [c.id, c.role]), [[30, 'Composer'], [40, 'Cinematographer'], [20, 'Writer']], 'Flex candidates: 2+ films in a crew role, each in their best role (composers by score credits)');
 const fourOnly = scoreCrew({ slots, picks: { 1: 10, 5: 11, 7: 12, 3: 13 }, collab, topActors: top });
 const full = scoreCrew({ slots, picks: bench, collab, topActors: top });
 assert.ok(percentOf(fourOnly.total, full.total) < 100, 'the percent compares with the full benchmark');
@@ -227,13 +285,15 @@ assert.deepEqual([...idx.films[0].people.get(3)], ['Actor'], 'billed 15th: not t
 assert.ok(!idx.films[0].people.has(4), 'uncredited: not a collaborator');
 assert.ok(idx.films[0].people.get(5).has('Score') && !idx.films[0].people.get(6).has('Score'), 'a "Music" credit is not a score credit');
 assert.equal(idx.jobs.get(7).get('Producer'), 1, 'every job is kept for the messages');
+assert.deepEqual([...idx.films[0].people.get(7)], ['Producer'], 'a "Producer" credit makes a Flex collaborator');
+assert.equal(collaborators(idx).get(7).projects, 1);
 assert.equal(mainJob(idx.jobs.get(8)), 'editor');
 assert.equal(idx.pops.get(2), 9);
 assert.equal(idx.gender, 2);
 const fakeAnchor = { id: 1, allFilmIds: new Set([900, 999]) };
-const hl = await D.hiddenLinks([2, 3, 4], fakeAnchor);
+const hl = await D.crossovers([2, 3, 4], fakeAnchor);
 assert.deepEqual(hl.get('2-3').map((f) => f.id).sort(), [901, 902, 903], 'never a film the anchor was part of (any votes); max 3');
-const hl9 = await D.hiddenLinks([2, 3], fakeAnchor, 9);
+const hl9 = await D.crossovers([2, 3], fakeAnchor, 9);
 assert.deepEqual(hl9.get('2-3').map((f) => f.id).sort(), [901, 902, 903, 904, 905], 'no shorts, no documentaries');
 assert.deepEqual(hl.get('2-4'), [], 'uncredited and Self credits never link');
 /* well-known ranking: reads credits in rank order until the square is filled */
@@ -242,17 +302,31 @@ const two = { ...idx, films: [idx.films[0], { ...idx.films[0], id: 901 }] };
 const wk = await D.wellKnownRanked(two, collaborators(two), { decades: { 2000: 1000 }, roles: { Actor: { pop: lin(0, 10), kv: lin(0, 40) } } }, { Actor: 1 });
 assert.deepEqual(wk.ranked.Actor, [2], 'the billed, popular lead is well-known');
 
-/* share: no names, the 3x3 grid, amber center, hints */
-const text = shareText({ number: 12, total: hinted.total, percent: 84, result: hinted, hints: 2 });
+/* share: no names; squares only (amber center, purple 3+, dark under 3 or empty); crossovers, swaps, hints; the link */
+const text = shareText({ number: 12, total: hinted.total, percent: 84, result: hinted, hints: 2, swaps: 1 });
 const lines = text.split('\n');
-assert.equal(lines[0], 'Usual Suspects Crew #12 / ' + hinted.total + ' pts / 84%');
-assert.equal(lines.length, 5);
-assert.equal(lines[4], 'Hints: 2');
-assert.equal([...lines[2]][1], '🟧');
-assert.ok(lines.slice(1, 4).every((l) => [...l].length === 3));
+assert.deepEqual(lines, [
+  'Usual Suspects Crew #12',
+  hinted.total + ' pts · 84%',
+  '⬛🟪⬛', // 17 (1 film), 10 (+10), empty
+  '🟪🟧🟪', // 12 (+6), score, 11 (+7)
+  '🟪🟪⬛', // 30 (+10), 16 (2 films + deep cut = 4), empty
+  'Crossovers 4 · Swaps 1 · Hints 2',
+  SHARE_URL,
+]);
+assert.equal(SHARE_URL, 'https://usualsuspects-film.vercel.app/#/crew');
 assert.ok(![...names.values()].some((n) => text.includes(n)), 'no names in the share text');
-assert.equal([...lines[3]][1], '⭐', 'a deep cut earns a star (bottom: 16)');
-assert.equal([...lines[1]][2], '⬜', 'an empty square is white');
-assert.equal(shareText({ number: null, total: 1, percent: 2, result: hinted }).split('\n')[0], 'Usual Suspects Crew (free play) / 1 pts / 2%');
+assert.ok(!/[⭐⬜]/u.test(text), 'no stars, only squares');
+assert.equal(shareText({ number: null, total: 1, percent: 2, result: hinted, url: SHARE_URL + '/play/1' }).split('\n')[0], 'Usual Suspects Crew (free play)');
+
+/* Play again: a random eligible director, never today's daily, never one played today */
+const pool = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+for (let k = 0; k < 50; k++) {
+  const a = playAgainAnchor(pool, { daily: 2, played: [3] }, Math.random);
+  assert.ok(a.id === 1 || a.id === 4, 'never the daily (2) or a played one (3)');
+}
+assert.equal(playAgainAnchor(pool, { daily: 2, played: [1, 3, 4] }), null, 'none left');
+assert.equal(playAgainAnchor(pool, { daily: 1 }, () => 0).id, 2);
+assert.equal(playAgainAnchor(pool, { daily: 1 }, () => 0.99).id, 4);
 
 console.log('crew tests passed');

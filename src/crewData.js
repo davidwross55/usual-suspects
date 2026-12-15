@@ -7,12 +7,13 @@
  * Cost for one game: the anchor's /movie_credits plus one /movie/{id}?append_to_response=credits per counted film
  * (the same call, and so the same cache, as a profile page: ~20-120 films); then at submit, one /movie_credits per
  * pick and benchmark member (at most 16) and a light /movie/{id} runtime check for the few films that could be
- * hidden links (at most linkCap per pair are needed). Intersections are Set lookups in memory. The well-known check
+ * crossovers (at most linkCap per pair are needed). Crossovers are also checked live, pick by pick, from the same
+ * cached calls. Intersections are Set lookups in memory. The well-known check
  * (wellKnownRanked) reads /movie_credits for the top candidates per role until each square has someone: usually
  * 10-20 calls, the same ones scoring needs later.
  */
 import { filmRoles, isCountedCast, isCountedCrew, isShort, KEY_JOBS } from './pairings.js';
-import { WEIGHTS, candidates, knownForVotes, wellKnownScore, isWellKnown } from './crew.js';
+import { WEIGHTS, FLEX_ROLES, candidates, knownForVotes, wellKnownScore, isWellKnown } from './crew.js';
 
 export const MIN_VOTES = 50;
 const MAX_CHECK = 40; // candidates read per role at most
@@ -50,8 +51,10 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
    *   allFilmIds: Set (every film with any credit, any votes: "the anchor was part of it"),
    *   names, photos, pops (TMDB popularity from the credits), jobs: Map(pid -> Map(job -> films)) (every credit on
    *   the counted films, counted or not: says "works on X's films as an editor") }.
-   * Roles add two markers to the counted ones: 'Top10' (billed in the top 10 of the cast) and 'Score' (credited as
-   * "Original Music Composer" or "Composer", not just "Music"); the benchmark uses them.
+   * Roles add three to the counted ones: 'Producer' (a "Producer" credit, not executive or co-producer: a Flex crew
+   * square takes producers, so it counts as a film together for them), and the markers 'Top10' (billed in the top 10
+   * of the cast) and 'Score' (credited as "Original Music Composer" or "Composer", not just "Music"), which the
+   * benchmark uses.
    */
   async function anchorIndex(pid, onProgress = () => {}) {
     const [p, mc, mine] = await Promise.all([person(pid), credits(pid), personFilms(pid)]);
@@ -79,6 +82,12 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
       const cr = d.credits || {};
       (cr.cast || []).forEach((c) => {
         if ((c.order ?? 99) < 10 && people.get(c.id)?.has('Actor')) people.get(c.id).add('Top10');
+      });
+      (cr.crew || []).forEach((c) => {
+        if (c.job === 'Producer' && c.id !== p.id) {
+          if (!people.has(c.id)) people.set(c.id, new Set());
+          people.get(c.id).add('Producer');
+        }
       });
       (cr.crew || []).forEach((c) => {
         if (SCORE_JOBS.includes(c.job) && people.has(c.id)) people.get(c.id).add('Score');
@@ -112,10 +121,10 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
   };
 
   /*
-   * Hidden links among a crew: Map "a-b" (lower id first) -> films both have counted credits on, the anchor has no
+   * Crossovers among a crew: Map "a-b" (lower id first) -> films both have counted credits on, the anchor has no
    * credit of any kind on, and that aren't shorts; most-voted first, at most `cap` (only that many can score).
    */
-  async function hiddenLinks(pids, anchor, cap = WEIGHTS.linkCap) {
+  async function crossovers(pids, anchor, cap = WEIGHTS.linkCap) {
     const ids = [...new Set(pids.filter((x) => x != null))];
     const filmsOf = new Map();
     await pool(ids, async (id) => filmsOf.set(id, await personFilms(id).catch(() => new Map())));
@@ -134,7 +143,7 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
     });
     return out;
   }
-  const linkGetter = (map) => (a, b) => map.get(Math.min(a, b) + '-' + Math.max(a, b)) || [];
+  const pairGetter = (map) => (a, b) => map.get(Math.min(a, b) + '-' + Math.max(a, b)) || [];
 
   /*
    * The anchor's well-known collaborators per role, best first (the benchmark, deep cuts and hint targets):
@@ -147,7 +156,8 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
     const out = {};
     const scores = new Map();
     await Promise.all(Object.keys(need).map(async (role) => {
-      const list = candidates(collab, role, anchor.names);
+      /* Flex crew: every flex role's candidates, each person in the role they have the most films in */
+      const list = role === 'Flex' ? flexCandidates(collab, anchor.names) : candidates(collab, role, anchor.names).map((c) => ({ ...c, role }));
       const ok = [];
       /* keep reading past `need` while the next candidate ties the last one needed on films in the role, so a tie
          goes to the better-known person */
@@ -156,15 +166,15 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
         const batch = list.slice(i, i + concurrency);
         const res = await Promise.all(batch.map(async (p) => {
           try {
-            const kv = knownForVotes(await credits(p.id), role, ref.decades, today);
-            return wellKnownScore({ pop: anchor.pops.get(p.id) || 0, kv }, role, ref);
+            const kv = knownForVotes(await credits(p.id), p.role, ref.decades, today);
+            return wellKnownScore({ pop: anchor.pops.get(p.id) || 0, kv }, p.role, ref);
           } catch {
             return -1;
           }
         }));
         batch.forEach((p, k) => {
           scores.set(p.id + ':' + role, res[k]);
-          if (isWellKnown(res[k], role)) ok.push(p);
+          if (isWellKnown(res[k], p.role)) ok.push(p);
         });
       }
       out[role] = ok.sort((a, b) => b.inRole - a.inRole || scores.get(b.id + ':' + role) - scores.get(a.id + ':' + role)).map((p) => p.id);
@@ -172,5 +182,15 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
     return { ranked: out, scores };
   }
 
-  return { personFilms, anchorIndex, hiddenLinks, linkGetter, wellKnownRanked, person };
+  return { personFilms, anchorIndex, crossovers, pairGetter, wellKnownRanked, person };
+}
+
+/* Flex crew candidates (composer, cinematographer, editor, writer, producer: FLEX_ROLES), best first: each person
+   once, in the role they have the most films in (2+). */
+export function flexCandidates(collab, names = new Map()) {
+  const best = new Map();
+  FLEX_ROLES.forEach((role) => candidates(collab, role, names).forEach((c) => {
+    if (!best.has(c.id) || best.get(c.id).inRole < c.inRole) best.set(c.id, { ...c, role });
+  }));
+  return [...best.values()].sort((a, b) => b.inRole - a.inRole || b.projects - a.projects || a.name.localeCompare(b.name));
 }

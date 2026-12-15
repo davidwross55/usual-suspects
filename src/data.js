@@ -15,6 +15,7 @@ export async function search(q) {
     dept: p.known_for_department,
     photo: p.profile_path || null,
     known: (p.known_for || []).map((k) => k.title || k.name).slice(0, 2),
+    knownFor: (p.known_for || []).map((k) => ({ id: k.id, media: k.media_type, title: k.title || k.name })),
   }));
 }
 

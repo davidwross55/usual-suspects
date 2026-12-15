@@ -13,8 +13,9 @@
  *   listed director or a REF_ACTORS anchor (the actors give the director role its reference) has their
  *   /movie_credits read; the file stores the median votes per decade of their credits and, per role, 101 quantiles
  *   of TMDB popularity and of known-for votes.
- * - daily: the directors the daily game may deal: dailyEligible (src/crew.js) on WELL-KNOWN candidates (6+ actors,
- *   1+ composer, 1+ cinematographer), plus a TMDB photo and 5+ counted films as director.
+ * - daily: the directors the daily game may deal (the puzzle quality gate, dailyEligible in src/crew.js): 6+ WELL-KNOWN
+ *   actor candidates and a benchmark crew worth DAILY_MIN_BENCH (45)+ points, scored exactly as the page scores it
+ *   (wellKnownRanked, benchmarkPicks, crossovers, scoreCrew); plus a TMDB photo and 5+ counted films as director.
  * A separate script (not build-top-connections.mjs) so the two data files can be rebuilt independently.
  * About 13,500 TMDB calls and 6 minutes from cold.
  */
@@ -22,7 +23,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crewData } from '../src/crewData.js';
-import { collaborators, candidates, rankRole, dailyEligible, knownForVotes, quantiles, wellKnownScore, isWellKnown, WELL_KNOWN } from '../src/crew.js';
+import { collaborators, candidates, rankRole, dailyEligible, knownForVotes, quantiles, wellKnownScore, isWellKnown, WELL_KNOWN, slotsFor, benchmarkPicks, scoreCrew, DAILY_MIN_BENCH } from '../src/crew.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'src/crewData.json');
@@ -60,7 +61,8 @@ const REF_ACTORS = [
   'Robert Pattinson', 'Florence Pugh', 'Timothée Chalamet', 'Zendaya', 'Ryan Gosling', 'Emma Stone', 'Adam Sandler',
   'Owen Wilson', 'Keanu Reeves', 'Harrison Ford', 'Clint Eastwood', 'Sophia Loren', 'Audrey Hepburn', 'Humphrey Bogart',
 ];
-const ROLES = ['Actor', 'Director', 'Composer', 'Cinematographer'];
+const ROLES = ['Actor', 'Director', 'Composer', 'Cinematographer', 'Editor', 'Writer', 'Producer'];
+const CREW = ['Actor', 'Composer', 'Cinematographer', 'Editor', 'Writer', 'Producer']; // the roles on a director's board
 const TODAY = new Date().toISOString().slice(0, 10);
 
 /* ---------- TMDB ---------- */
@@ -128,7 +130,7 @@ for (const [list, dept] of [[DIRECTORS, 'Directing'], [REF_ACTORS, 'Acting']]) {
     }
     const anchor = await data.anchorIndex(p.id);
     const collab = collaborators(anchor);
-    const roles = dept === 'Directing' ? ['Actor', 'Composer', 'Cinematographer'] : ROLES;
+    const roles = dept === 'Directing' ? CREW : ROLES;
     const lists = Object.fromEntries(roles.map((r) => [r, candidates(collab, r, anchor.names).map((c) => c.id)]));
     /* the reference: everyone with 2+ films in the role (no billing gate: that is a benchmark rule, not a measure of fame) */
     roles.forEach((r) => rankRole(collab, r === 'Composer' ? 'Score' : r, anchor.names, 2).forEach((c) => cands[r].set(c.id, anchor.pops.get(c.id) || 0)));
@@ -178,17 +180,22 @@ const shares = Object.fromEntries(ROLES.map((r) => {
   return [r, all.length ? Math.round((100 * all.filter((id) => isWellKnown(score(id, r), r)).length) / all.length) + '%' : '-'];
 }));
 
-/* 3. daily eligibility on well-known candidates */
+/* 3. the quality gate: well-known actors and the benchmark crew, scored as the page scores it */
 const daily = [];
 const report = [];
+const slots = slotsFor('director');
 for (const { dept, anchor, lists } of anchors) {
   if (dept !== 'Directing') continue;
-  const wk = (r) => lists[r].filter((id) => isWellKnown(score(id, r), r));
-  const c = { actors: wk('Actor').length, composers: wk('Composer').length, dps: wk('Cinematographer').length };
+  const collab = collaborators(anchor);
+  const actors = lists.Actor.filter((id) => isWellKnown(score(id, 'Actor'), 'Actor')).length;
+  const { ranked } = await data.wellKnownRanked(anchor, collab, wellKnown, { Actor: 6, Flex: 2 });
+  const picks = benchmarkPicks(slots, ranked);
+  const shared = data.pairGetter(await data.crossovers(Object.values(picks), anchor));
+  const bench = scoreCrew({ slots, picks, collab, topActors: ranked.Actor, shared }).total;
   const directed = anchor.films.filter((f) => f.people.get(anchor.id).has('Director')).length;
-  const ok = dailyEligible(c) && !!anchor.photo && directed >= MIN_DIRECTED;
-  if (ok) daily.push({ id: anchor.id, name: anchor.name });
-  report.push({ director: anchor.name, directed, actors: c.actors, composers: c.composers, dps: c.dps, ok: ok ? 'daily' : '' });
+  const ok = dailyEligible({ actors, bench }) && !!anchor.photo && directed >= MIN_DIRECTED;
+  if (ok) daily.push({ id: anchor.id, name: anchor.name, bench });
+  report.push({ director: anchor.name, directed, actors, bench, ok: ok ? 'daily' : '' });
 }
 const out = { generatedAt: TODAY, daily: daily.sort((a, b) => a.id - b.id), wellKnown };
 writeFileSync(OUT, JSON.stringify(out) + '\n');
@@ -198,7 +205,11 @@ const wasIds = new Set(previous.map((d) => d.id));
 console.log('well-known thresholds', JSON.stringify(WELL_KNOWN.threshold), 'keep', JSON.stringify(shares), 'of', JSON.stringify(Object.fromEntries(ROLES.map((r) => [r, wellKnown.roles[r].n]))));
 console.log('decade medians', JSON.stringify(decades));
 console.log('daily-eligible:', daily.length, 'of', report.length);
-console.log('fell out:', previous.filter((d) => !now.has(d.id)).map((d) => d.name).join(', ') || 'none');
+const why = (name) => {
+  const r = report.find((x) => x.director === name);
+  return r ? name + ' (' + [r.actors < 6 && r.actors + ' actors', r.bench < DAILY_MIN_BENCH && 'bench ' + r.bench].filter(Boolean).join(', ') + ')' : name;
+};
+console.log('fell out:', previous.filter((d) => !now.has(d.id)).map((d) => why(d.name)).join(', ') || 'none');
 console.log('new in:', daily.filter((d) => !wasIds.has(d.id)).map((d) => d.name).join(', ') || 'none');
 console.log('TMDB calls:', calls, ' runtime:', Math.round((Date.now() - t0) / 1000) + 's');
 console.log('wrote', OUT);
