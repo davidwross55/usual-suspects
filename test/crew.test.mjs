@@ -6,7 +6,7 @@ import {
   placedRole, pickMessage, mainJob, isMiss, missPoints, MISS_CAP, livePoints, scoreCrew, liveTotal, breakdown, connectorsFor,
   benchmarkPicks, franchiseOf, BENCH_PER_COLLECTION, THIN_BENCH, percentOf, nextHint, hintCostAt, sharedFilms, knownForVotes, wellKnownScore, isWellKnown, quantiles,
   below, dailyAnchor, dailyEligible, playAgainAnchor, crewNumber, shareText, resultMeta, CREW_EPOCH, DAILY_MIN_BENCH,
-  SHARE_URL, LEVELS, levelOf, hintPoints, knownFor, closestOf, reconcile, TIER1, isTier1, RANK_PER_COLLECTION,
+  SHARE_URL, PLAY_ROUTES, gameRoute, playHash, LEVELS, levelOf, hintPoints, knownFor, closestOf, reconcile, TIER1, isTier1, RANK_PER_COLLECTION,
   POPULAR, gateCounts, playEligible, ineligibleReason, suggestAnchors, MAX_SCORE, sanitizeName, encodeCrew, decodeCrew,
   crewFits, challengeQuery, parseChallenge, challengeText, headToHead,
 } from '../src/crew.js';
@@ -402,10 +402,37 @@ assert.deepEqual(lines, [
   'Crossovers 4 · Misses 1 · Hints 2',
   SHARE_URL,
 ]);
-assert.equal(SHARE_URL, 'https://usualsuspects-film.vercel.app/#/crew');
+assert.equal(SHARE_URL, 'https://usualsuspects-film.vercel.app/#/play/daily');
+
+/* routes: #/play/daily, #/play/freeplay(?a=&l=), #/play/challenge?…; old #/crew links redirect forever, query kept */
+const C3 = 'a=1231&l=standard&s=26&p=46&c=y9.18kb.30h.34.y5&n=Ana';
+for (const [from, to] of [
+  ['#/crew', '#/play/daily'],
+  ['#/crew/', '#/play/daily'],
+  ['#/crew/play', '#/play/freeplay'],
+  ['#/crew/play/', '#/play/freeplay'],
+  ['#/crew/play/1231', '#/play/freeplay?a=1231'],
+  ['#/crew/play/1231?l=expert', '#/play/freeplay?a=1231&l=expert'],
+  ['#/crew/play/1231?a=9&l=easy', '#/play/freeplay?a=1231&l=easy'],
+  ['#/crew/challenge?' + C3, '#/play/challenge?' + C3],
+  ['#/crew/challenge?' + C3 + '&h=3&m=1&d=2026-12-28', '#/play/challenge?' + C3 + '&h=3&m=1&d=2026-12-28'],
+  ['#/play', '#/play/daily'],
+  ['#/play/', '#/play/daily'],
+]) assert.deepEqual(gameRoute(from), { redirect: to }, from);
+assert.deepEqual([gameRoute('#/play/daily').mode, gameRoute('#/play/daily').id], ['daily', null]);
+const fp = gameRoute('#/play/freeplay?a=1231&l=expert');
+assert.deepEqual([fp.mode, fp.id, fp.params.get('l')], ['play', '1231', 'expert']);
+assert.deepEqual([gameRoute('#/play/freeplay').mode, gameRoute('#/play/freeplay').id], ['play', null], 'the picker');
+assert.equal(gameRoute('#/play/freeplay?a=12x').id, null, 'a bad id: the picker');
+const chr = gameRoute('#/play/challenge?' + C3);
+assert.deepEqual([chr.mode, chr.params.toString()], ['challenge', C3], 'the challenge query arrives untouched (its save key)');
+for (const h of ['#/', '#/p/500', '#/player', '#/play/other', '#/crew/x', '#/crew/play/12/3', '#/?decade=1990s']) assert.equal(gameRoute(h), null, h + ' is not a game route');
+assert.equal(playHash(1231, 'standard'), '#/play/freeplay?a=1231');
+assert.equal(playHash(1231, 'expert'), '#/play/freeplay?a=1231&l=expert');
+assert.deepEqual(PLAY_ROUTES, { daily: '#/play/daily', play: '#/play/freeplay', challenge: '#/play/challenge' });
 assert.ok(![...names.values()].some((n) => text.includes(n)), 'no names in the share text');
 assert.ok(!/[⭐⬜]/u.test(text), 'no stars, only squares');
-assert.equal(shareText({ number: null, total: 1, percent: 2, result: hinted, level: LEVELS.expert, url: SHARE_URL + '/play/1' }).split('\n')[0], 'Usual Suspects Crew (free play) · Expert', 'the level is in the share text');
+assert.equal(shareText({ number: null, total: 1, percent: 2, result: hinted, level: LEVELS.expert, url: 'https://usualsuspects-film.vercel.app/' + playHash(1, 'expert') }).split('\n')[0], 'Usual Suspects Crew (free play) · Expert', 'the level is in the share text');
 
 /* Play again: a random eligible anchor, never today's daily, never one played today */
 const pool = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];

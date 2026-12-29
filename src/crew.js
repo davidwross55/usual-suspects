@@ -57,7 +57,41 @@ export const missPoints = (n, L = LEVELS.standard) => Math.min(MISS_CAP, n * L.m
 export const isMiss = (res) => res.error === 'none' || res.error === 'otherRole';
 export const levelOf = (id) => LEVELS[id] || LEVELS.standard;
 export const KNOWN_FOR = 5; // posters in the "Known for" strip
-export const SHARE_URL = 'https://usualsuspects-film.vercel.app/#/crew';
+export const SHARE_URL = 'https://usualsuspects-film.vercel.app/#/play/daily';
+
+/*
+ * The game's hash routes (Dec 2026): #/play → #/play/daily; #/play/daily; #/play/freeplay (the picker), a game is
+ * #/play/freeplay?a=<id>&l=<level>; #/play/challenge?… (parseChallenge). The old #/crew routes redirect forever, query
+ * kept: #/crew → #/play/daily, #/crew/play → #/play/freeplay, #/crew/play/<id>?l=x → #/play/freeplay?a=<id>&l=x,
+ * #/crew/challenge?… → #/play/challenge?…. Returns { redirect: hash } (use location.replace), { mode: 'daily' | 'play'
+ * | 'challenge', id, params } or null (not a game route). Internal mode names and storage keys are unchanged.
+ */
+export const PLAY_ROUTES = { daily: '#/play/daily', play: '#/play/freeplay', challenge: '#/play/challenge' };
+export function gameRoute(hash) {
+  const m = /^#\/(play|crew)(?:\/([^?]*?))?\/?(?:\?(.*))?$/.exec(hash || '');
+  if (!m) return null;
+  const [, root, rest = '', query = ''] = m;
+  const q = query ? '?' + query : '';
+  if (root === 'crew') {
+    const old = /^(?:(play|challenge)(?:\/(\d+))?|(\d+))?$/.exec(rest);
+    if (!old) return null;
+    if (old[1] === 'play' && old[2]) {
+      const params = new URLSearchParams(query);
+      params.delete('a');
+      const tail = params.toString();
+      return { redirect: PLAY_ROUTES.play + '?a=' + old[2] + (tail ? '&' + tail : '') };
+    }
+    return { redirect: PLAY_ROUTES[old[1] || 'daily'] + q };
+  }
+  if (rest === '') return { redirect: PLAY_ROUTES.daily + q };
+  const mode = { daily: 'daily', freeplay: 'play', challenge: 'challenge' }[rest];
+  if (!mode) return null;
+  const params = new URLSearchParams(query);
+  const id = mode === 'play' && /^\d+$/.test(params.get('a') || '') ? params.get('a') : null;
+  return { mode, id, params };
+}
+/* a free-play game's hash: #/play/freeplay?a=<id>, plus &l=<level> unless Standard */
+export const playHash = (id, level) => PLAY_ROUTES.play + '?a=' + id + (level && level !== 'standard' ? '&l=' + level : '');
 
 /* Crew roles a Flex square takes, in tie-break order. */
 export const FLEX_ROLES = ['Composer', 'Cinematographer', 'Editor', 'Writer', 'Producer'];

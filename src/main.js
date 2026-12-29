@@ -5,6 +5,7 @@ import { search, getProfile, sharedProjects, personPhoto } from './data.js';
 import { img } from './tmdb.js';
 import { draw, hero, stripFrame, fitName, renderPairDrawer, headshot } from './grid.js';
 import { crewPage } from './crewPage.js';
+import { gameRoute, PLAY_ROUTES } from './crew.js';
 import { attachMenu, closeAllMenus } from './menu.js';
 import { mobile, lockScroll, scrim, resetSheets } from './sheet.js';
 import { TRY, TAGLINE, FEATURED_POOL, FEATURED_PINS } from './featured.js';
@@ -388,7 +389,7 @@ function landing(params = new URLSearchParams()) {
   const tLink = el('a', 'mc-link hnav-link', 'Top connections ↓'); // jumps to the Top connections band
   tLink.href = '#/';
   const play = el('a', 'mc-link hnav-link hnav-play', 'Play'); // the crew game, quietly, before Top connections
-  play.href = '#/crew';
+  play.href = PLAY_ROUTES.daily;
   nav.append(logoCell(), play, tLink); // the links sit at the header's right end
 
   /* Two ruled bands: the title cell (headline + tagline), then search | Featured connections. */
@@ -1017,7 +1018,9 @@ function route() {
   closeAllMenus();
   const m = location.hash.match(/^#\/p\/([^?]+)(?:\?(.*))?$/);
   const q = location.hash.match(/^#?\/?\?(.*)$/);
-  const crew = location.hash.match(/^#\/crew(?:\/(play|challenge))?(?:\/(\d+))?\/?(?:\?(.*))?$/);
+  const crew = gameRoute(location.hash);
+  /* old #/crew links and bare #/play: replace (no extra history entry); the ?date / ?anchor before the # stay */
+  if (crew && crew.redirect) return void location.replace(crew.redirect);
   /* Back/forward between Top connections choices: the homepage stays; only the selects and rows change. */
   if (!m && !crew && homeSync) return homeSync(new URLSearchParams(q ? q[1] : ''));
   homeSync = null;
@@ -1027,7 +1030,7 @@ function route() {
   if (crew) {
     state.token++;
     window.scrollTo(0, 0);
-    crewPage({ shell, footer, logoCell, appName: APP_NAME }, crew[1] || 'daily', crew[2] || null, new URLSearchParams(crew[3] || ''));
+    crewPage({ shell, footer, logoCell, appName: APP_NAME }, crew.mode, crew.id, crew.params);
   } else if (m) {
     state.order = new URLSearchParams(m[2] || '').get('order') === 'pop' ? 'pop' : 'chrono';
     profilePage(decodeURIComponent(m[1]));

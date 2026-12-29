@@ -1,6 +1,7 @@
 /*
- * "Assemble the crew" page (#/crew daily; #/crew/play the free-play picker; #/crew/play/<id>?l=<level> free play with an
- * anchor; #/crew/challenge?a&l&s&p&c&n[&d] a friend's challenge, see parseChallenge in src/crew.js).
+ * "Assemble the crew" page (#/play/daily; #/play/freeplay the free-play picker; #/play/freeplay?a=<id>&l=<level> free
+ * play with an anchor; #/play/challenge?a&l&s&p&c&h&m&n[&d] a friend's challenge, see parseChallenge in src/crew.js).
+ * Routes and the old #/crew redirects: gameRoute in src/crew.js.
  * Rules in src/crew.js, data in src/crewData.js. Main.js passes its page chrome (shell, footer, logo cell) in, so
  * this module never imports main.js.
  *
@@ -22,6 +23,7 @@ import {
   crewNumber, shareText, nextHint, hintPoints, sharedFilms, knownFor, resultMeta, playAgainAnchor, closestOf, reconcile,
   POPULAR, gateCounts, playEligible, ineligibleReason, suggestAnchors, parseChallenge, challengeQuery, challengeText,
   encodeCrew, decodeCrew, crewFits, sanitizeName, headToHead, NAME_MAX,
+  PLAY_ROUTES, playHash,
 } from './crew.js';
 import { connectionLine, CLOSEST, LEVEL_LINE, HOW_TO } from './crewCopy.js';
 import { isDateKey } from './rotation.js';
@@ -44,13 +46,12 @@ const CHALLENGE = 'us-crew-ch-'; // a challenge game in progress, by link (never
 let notice = null;
 const bounce = (text, suggest = []) => {
   notice = { text, suggest };
-  location.replace('#/crew/play');
+  location.replace(PLAY_ROUTES.play);
 };
 const pronouns = (p) => (p.gender === 2 ? { subj: 'he', obj: 'him', poss: 'his' } : p.gender === 1 ? { subj: 'she', obj: 'her', poss: 'her' } : { subj: p.name, obj: p.name, poss: p.name + '’s' });
 /* the anchors we already know can anchor: the daily's actors and the directors list */
 const listed = (data, id) => data.daily.some((d) => d.id === id) || (data.directors || []).some((d) => d.id === id);
 const anchorPool = (data) => [...data.daily, ...(data.directors || [])];
-const playHash = (id, level) => '#/crew/play/' + id + (level && level !== 'standard' ? '?l=' + level : '');
 /*
  * Can this person anchor a free-play crew? Listed anchors pass at once; anyone else is read (their films, then the
  * well-known check, the same calls the game makes, so they are cached for it). Returns { ok, anchor?, reason?,
@@ -138,7 +139,7 @@ export function crewPage(chrome, mode, anchorId = null, params = new URLSearchPa
   home.append(chrome.logoCell(), el('span', 'logo-word', chrome.appName));
   const tabs = el('nav', 'cr-tabs');
   tabs.setAttribute('aria-label', 'Game');
-  [['Daily', '#/crew', mode === 'daily'], ['Free play', '#/crew/play', mode === 'play']].forEach(([t, h, on]) => {
+  [['Daily', PLAY_ROUTES.daily, mode === 'daily'], ['Free play', PLAY_ROUTES.play, mode === 'play']].forEach(([t, h, on]) => {
     const a = el('a', 'mc-link cr-tab', t);
     a.href = h;
     if (on) a.setAttribute('aria-current', 'page');
@@ -192,7 +193,7 @@ async function challenge(main, params) {
 
 /* Dev builds only (import.meta.env.DEV is false in production, so this is removed): ?date=YYYY-MM-DD plays another
    day's daily, ?anchor=<TMDB person id> plays any anchor on the daily board (not saved), for playtests. Both go before
-   the #: /?date=2027-01-02#/crew, /?anchor=500#/crew. */
+   the #: /?date=2027-01-02#/play/daily, /?anchor=500#/play/daily (they survive the old-route redirects). */
 const devParam = (k) => (import.meta.env.DEV ? new URLSearchParams(location.search).get(k) : null);
 async function daily(main) {
   const date = isDateKey(devParam('date')) ? devParam('date') : featuredDateKey();
@@ -1268,10 +1269,10 @@ async function game(main, opts) {
     return sec;
   }
   /* links and share text use this page's own address: the preview on a preview, production once merged */
-  const here = location.origin + location.pathname + '#/crew';
+  const here = location.origin + location.pathname; // links use this page's origin (previews link to previews)
   function shareBlock(res, pct) {
     const sec = el('div', 'cr-share');
-    const text = shareText({ number: mode === 'daily' ? number : null, total: res.total, percent: pct, result: res, hints: hints.length, misses: missed.length, level, url: mode === 'daily' ? here : here + playHash(anchor.id, level.id).slice('#/crew'.length) });
+    const text = shareText({ number: mode === 'daily' ? number : null, total: res.total, percent: pct, result: res, hints: hints.length, misses: missed.length, level, url: here + (mode === 'daily' ? PLAY_ROUTES.daily : playHash(anchor.id, level.id)) });
     const pre = el('pre', 'cr-share-t', text);
     const share = el('button', 'cr-submit', 'Share');
     share.type = 'button';
@@ -1284,10 +1285,10 @@ async function game(main, opts) {
     again.onclick = () => {
       const a = playAgainAnchor(kind === 'director' ? data.directors || [] : data.daily, { daily: dailyAnchor(featuredDateKey(), data.daily)?.id, played: playedToday(date) });
       if (mode === 'play') store.set(LEVEL, level.id);
-      location.hash = a ? playHash(a.id, level.id) : '#/crew/play';
+      location.hash = a ? playHash(a.id, level.id) : PLAY_ROUTES.play;
     };
     const own = el('a', 'mc-link cr-own', 'pick your own anchor');
-    own.href = '#/crew/play';
+    own.href = PLAY_ROUTES.play;
     const row = el('div', 'cr-share-row');
     row.append(share, again, done);
     const sub = el('p', 'cr-share-sub');
@@ -1317,7 +1318,7 @@ async function game(main, opts) {
       const name = sanitizeName(input.value);
       input.value = name;
       store.set(NAME, name);
-      const link = here + '/challenge?' + challengeQuery({ a: anchor.id, l: level.id, s: res.total, p: pct, c: encodeCrew(slots, picks), h: res.hintCost, m: res.missCost, n: name, d: day });
+      const link = here + PLAY_ROUTES.challenge + '?' + challengeQuery({ a: anchor.id, l: level.id, s: res.total, p: pct, c: encodeCrew(slots, picks), h: res.hintCost, m: res.missCost, n: name, d: day });
       const text = challengeText({ name, total: res.total, anchorName: first, link });
       out.textContent = text;
       sendText(text, out, said, 'Link copied');

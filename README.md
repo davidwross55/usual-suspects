@@ -36,6 +36,7 @@ The proxy only forwards GET requests for `person/`, `movie/`, `tv/`, `search/per
 - TMDB requires attribution (text is in the footer). TODO: add their official logo per their guidelines.
 - Layout code: `src/grid.js`. Data shaping: `src/model.js`. API + cache: `src/tmdb.js`, `src/data.js`.
 - Demo data is hand-entered from memory.
+- The "Assemble the crew" game: `#/play/daily` (today's puzzle), `#/play/freeplay` (pick an anchor; a game is `#/play/freeplay?a=<id>&l=<level>`), `#/play/challenge?…` (challenge links). Old `#/crew…` links redirect there for good. In dev, `?date=YYYY-MM-DD` or `?anchor=<TMDB person id>` before the `#` (e.g. `/?date=2027-01-02#/play/daily`) plays another day or any anchor.
 - Mobile (768px and narrower): one media block at the end of `src/styles.css` plus `src/sheet.js`. Full-bleed rules, a stacked profile hero, a vertical timeline grouped by decade (lean entries with Show more, a slim sticky overview scrubber), the Film/TV and Order controls inline, and the drawers as bottom sheets over a blurred page.
 
 ## Refreshing the homepage connections
