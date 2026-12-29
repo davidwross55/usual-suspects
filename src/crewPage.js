@@ -20,12 +20,12 @@ import { crewData } from './crewData.js';
 import {
   WEIGHTS, LEVELS, levelOf, anchorKind, slotsFor, collaborators, placePick, placedRole, pickMessage, isMiss, missPoints,
   livePoints, scoreCrew, liveTotal, breakdown, connectorsFor, benchmarkPicks, benchNeed, percentOf, dailyAnchor,
-  crewNumber, shareText, nextHint, hintPoints, sharedFilms, knownFor, resultMeta, playAgainAnchor, closestOf, reconcile,
+  crewNumber, nextHint, hintPoints, sharedFilms, knownFor, resultMeta, playAgainAnchor, closestOf, reconcile,
   POPULAR, gateCounts, playEligible, ineligibleReason, suggestAnchors, parseChallenge, challengeQuery, challengeText,
   encodeCrew, decodeCrew, crewFits, sanitizeName, headToHead, NAME_MAX,
   PLAY_ROUTES, playHash,
 } from './crew.js';
-import { connectionLine, CLOSEST, LEVEL_LINE, HOW_TO } from './crewCopy.js';
+import { connectionLine, shownLabel, CLOSEST, LEVEL_LINE, HOW_TO, RESULTS } from './crewCopy.js';
 import { isDateKey } from './rotation.js';
 
 const el = (tag, cls, txt) => {
@@ -153,12 +153,12 @@ export function crewPage(chrome, mode, anchorId = null, params = new URLSearchPa
   nav.append(home, tabs);
   const main = el('main', 'crew');
   frame.append(nav, main, chrome.footer());
-  document.title = 'Assemble the crew · ' + chrome.appName;
+  document.title = 'Entourage · ' + chrome.appName;
   /* How to play opens by itself once, on the first visit to the game */
   if (!store.get(HOWTO_SEEN)) setTimeout(() => main.isConnected && !document.querySelector('.cr-modal') && howToPlay(), 0);
 
   if (DEMO) {
-    main.append(el('p', 'band cr-note', 'The crew game needs TMDB data. Add VITE_TMDB_TOKEN to .env.'));
+    main.append(el('p', 'band cr-note', 'The entourage game needs TMDB data. Add VITE_TMDB_TOKEN to .env.'));
     return;
   }
   if (mode === 'daily') return daily(main);
@@ -170,7 +170,7 @@ export function crewPage(chrome, mode, anchorId = null, params = new URLSearchPa
 
 /* A challenge link: check what can be checked without data, then (a daily challenge) that the anchor is the date's
    daily, then play it. Anything wrong sends the player to the picker with one line. */
-const BAD_LINK = 'That challenge link doesn’t work: it may have been changed or cut short. Pick an anchor to play instead.';
+const BAD_LINK = 'That challenge link doesn’t work: it may have been changed or cut short. Pick an actor to play instead.';
 async function challenge(main, params) {
   const today = featuredDateKey();
   const ch = parseChallenge(params, today);
@@ -197,7 +197,7 @@ async function challenge(main, params) {
 const devParam = (k) => (import.meta.env.DEV ? new URLSearchParams(location.search).get(k) : null);
 async function daily(main) {
   const date = isDateKey(devParam('date')) ? devParam('date') : featuredDateKey();
-  const status = el('p', 'band cr-note', 'Dealing today’s anchor…');
+  const status = el('p', 'band cr-note', 'Dealing today’s actor…');
   main.append(status);
   let data;
   try {
@@ -220,7 +220,7 @@ function chooseAnchor(main) {
   const date = featuredDateKey();
   let level = levelOf(store.get(LEVEL) || 'standard');
   const head = el('section', 'band cr-head');
-  head.append(el('p', 'lab cr-eyebrow', 'Assemble the crew · Free play'), el('h1', 'cr-title', 'Pick an anchor'), el('p', 'cr-lede', 'Any actor or director with enough well-known collaborators. You’ll build the crew around them.'));
+  head.append(el('p', 'lab cr-eyebrow', 'Entourage · Free play'), el('h1', 'cr-title', 'Pick an actor or director'), el('p', 'cr-lede', 'Any actor or director with enough well-known collaborators. You’ll build the entourage around them.'));
   const box = el('div', 'band cr-pick');
   const note = el('div', 'cr-notice');
   note.setAttribute('role', 'status');
@@ -264,7 +264,7 @@ function chooseAnchor(main) {
     sb.show(false);
     sb.say('');
     say('');
-    checkLine.textContent = 'Checking whether ' + r.name + ' has a crew…';
+    checkLine.textContent = 'Checking whether ' + r.name + ' has an entourage…';
     checking.hidden = false;
     let data;
     let res;
@@ -272,7 +272,7 @@ function chooseAnchor(main) {
       data = await loadData();
       if (my !== seq) return;
       if (anchorKind(r.dept) && listed(data, r.id)) return void (location.hash = playHash(r.id, level.id));
-      res = await checkAnchor(r.id, data, (n, of) => my === seq && (checkLine.textContent = 'Checking whether ' + r.name + ' has a crew… ' + n + ' / ' + of + ' films'), r.dept);
+      res = await checkAnchor(r.id, data, (n, of) => my === seq && (checkLine.textContent = 'Checking whether ' + r.name + ' has an entourage… ' + n + ' / ' + of + ' films'), r.dept);
     } catch {
       if (my === seq) {
         checking.hidden = true;
@@ -477,7 +477,7 @@ async function game(main, opts) {
   const head = el('section', 'band cr-head');
   const status = el('p', 'cr-sub', 'Loading…');
   const eyebrow = mode === 'daily' ? 'Daily #' + number : mode === 'challenge' ? 'Challenge' + (number ? ' · Daily #' + number : '') : 'Free play';
-  head.append(el('p', 'lab cr-eyebrow', 'Assemble the crew · ' + eyebrow), status);
+  head.append(el('p', 'lab cr-eyebrow', 'Entourage · ' + eyebrow), status);
   main.append(head);
   const failed = () => (status.textContent = 'Couldn’t load this game. Check your connection and try again.');
 
@@ -537,7 +537,7 @@ async function game(main, opts) {
   const filmsWith = (pid) => (collab.get(pid) || { projects: 0 }).projects;
 
   /* ---- header: the premise and (free play) the level ---- */
-  const title = el('h1', 'cr-title', 'Build ' + first + '’s crew');
+  const title = el('h1', 'cr-title', 'Build ' + first + '’s entourage');
   const premise = 'Pick the people ' + subj + ' keeps working with. The more films they’ve made together, the more points you score.';
   const lede = el('p', 'cr-lede cr-lede-head', premise);
   const rules = () => (kind === 'director' ? 'Four actors are required; two more actors and two Flex crew (composer, cinematographer, editor, writer or producer) are bonus.'
@@ -642,7 +642,7 @@ async function game(main, opts) {
   scoreEl.setAttribute('aria-live', 'polite');
   const hintBtn = el('button', 'cr-ghost cr-hint-btn');
   hintBtn.type = 'button';
-  const submit = el('button', 'cr-submit', 'Submit crew');
+  const submit = el('button', 'cr-submit', 'Submit entourage');
   submit.type = 'button';
   const barCtl = el('div', 'cr-bar-ctl');
   barCtl.append(hintBtn, submit);
@@ -663,7 +663,7 @@ async function game(main, opts) {
      hidden until Submit. A game already under way (or done) skips the intro. */
   const them = ch ? ch.name || 'Your friend' : '';
   const chLine = el('p', 'cr-ch-line');
-  const chSay = (done) => ch && (chLine.textContent = them + ' scored ' + ch.score + ' pts (' + ch.percent + '% of the strongest crew) at ' + level.name + '.' + (done ? '' : ' Their crew stays hidden until you submit.'));
+  const chSay = (done) => ch && (chLine.textContent = them + ' scored ' + ch.score + ' pts (' + ch.percent + '% of the strongest entourage) at ' + level.name + '.' + (done ? '' : ' Their entourage stays hidden until you submit.'));
   if (ch) {
     chSay(false);
     head.insertBefore(chLine, status);
@@ -671,7 +671,7 @@ async function game(main, opts) {
       const intro = el('div', 'cr-intro');
       const go = el('button', 'cr-submit cr-intro-go', 'Start');
       go.type = 'button';
-      intro.append(el('h1', 'cr-title', them + ' scored ' + ch.score + ' pts.'), el('p', 'cr-lede', 'Build ' + first + '’s crew at ' + level.name + '.'), el('p', 'cr-intro-sub', 'Same anchor, same level, same scoring. ' + (them === 'Your friend' ? 'Their' : them + '’s') + ' crew stays hidden until you submit.'), go);
+      intro.append(el('h1', 'cr-title', them + ' scored ' + ch.score + ' pts.'), el('p', 'cr-lede', 'Build ' + first + '’s entourage at ' + level.name + '.'), el('p', 'cr-intro-sub', 'Same ' + (kind === 'director' ? 'director' : 'actor') + ', same level, same scoring. ' + (them === 'Your friend' ? 'Their' : them + '’s') + ' entourage stays hidden until you submit.'), go);
       const hide = [title, lede, chLine, status, play];
       hide.forEach((e) => (e.hidden = true));
       head.insertBefore(intro, title);
@@ -887,9 +887,9 @@ async function game(main, opts) {
     submit.disabled = true;
     submit.textContent = 'Scoring…';
     try {
-      await reveal(!reduced());
+      await reveal(!reduced(), true);
     } catch {
-      submit.textContent = 'Submit crew';
+      submit.textContent = 'Submit entourage';
       submit.disabled = false;
       sb.say('Scoring didn’t work. Try again.', 'error');
       return;
@@ -897,272 +897,380 @@ async function game(main, opts) {
     save(true);
   };
 
-  /* the reveal grid: board, connectors, pills */
-  const boardCell = el('div', 'cr-boardcell');
+  /* ---- results (3e): a compact header, the score hero, actions, the board with the actor in the center, the details
+     on demand (right column on desktop, a bottom sheet under 1100px), then the breakdown ---- */
+  const hover = matchMedia('(hover: hover) and (pointer: fine)');
+  const resHead = el('h1', 'cr-title cr-title-c');
+  resHead.tabIndex = -1;
+  const heroEl = el('section', 'cr-hero');
+  const actions = el('div', 'cr-actions');
+  const boardCol = el('div', 'cr-boardcol');
   const seg = el('div', 'cr-seg');
   seg.setAttribute('role', 'group');
   seg.setAttribute('aria-label', 'Show');
-  seg.hidden = true;
   const bwrap = el('div', 'cr-bwrap');
   const board = el('div', 'cr-board');
   board.setAttribute('role', 'group');
-  board.setAttribute('aria-label', 'Your crew');
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('class', 'cr-links');
   svg.setAttribute('aria-hidden', 'true');
-  const pills = el('div', 'cr-xpills');
-  bwrap.append(board, svg, pills);
-  const legend = el('p', 'cr-legend');
-  legend.append(el('span', 'cr-legend-sw'), el('span', '', 'Crossover: also made a film together without ' + first + '. +1 per film, up to +' + WEIGHTS.linkCap + ' per pair.'));
-  const xinfo = el('p', 'cr-xinfo');
-  xinfo.setAttribute('aria-live', 'polite');
+  bwrap.append(board, svg);
+  const boardHint = el('p', 'cr-board-hint', RESULTS.hint(hover.matches));
   const skipNote = el('p', 'cr-skip-note', 'Tap to skip');
-  boardCell.append(seg, bwrap, legend, xinfo, skipNote);
+  const boardCtl = el('div', 'cr-board-ctl');
+  boardCtl.append(seg, boardHint);
+  boardCol.append(bwrap, boardCtl, skipNote);
+  const below = el('div', 'cr-below');
+  const detail = el('aside', 'cr-detail');
+  detail.hidden = true;
+  const mainCol = el('div', 'cr-rmain');
+  mainCol.append(boardCol, below);
+  const side = el('div', 'cr-rside');
+  side.append(heroEl, actions, detail);
 
-  /* ---- crossover connectors: a track inside the score card's border, so no face or name is ever covered ---- */
-  const STATION = { 0: 0, 1: 1, 2: 2, 5: 3, 8: 4, 7: 5, 6: 6, 3: 7 }; // clockwise around the score card
-  let activeLink = null;
-  let shownRes = null; // after Submit: the result on the board
-  function drawLinks(res) {
+  let shownRes = null; // the result on the board (yours or the strongest)
+  let shownWhich = 'mine';
+  let sel = null; // the person tapped or clicked (stays)
+  let hov = null; // the person hovered or focused (desktop preview)
+  const active = () => hov ?? sel;
+  const busy = () => play.classList.contains('cr-pre') || play.classList.contains('cr-revealing');
+  const posOf = (pid) => shownRes?.slots.find((r) => r.pid === pid)?.pos;
+
+  /* the actor: the center square (not a button) */
+  function actorTile() {
+    const c = el('div', 'cr-cell cr-tile cr-actor');
+    const ph = el('span', 'cr-photo');
+    ph.append(face(first, anchor.photo, 'cr-face', 'h632'));
+    const cap = el('span', 'cr-cap');
+    cap.append(el('span', 'lab cr-role cr-actor-l', kind === 'director' ? 'Director' : 'Actor'), el('span', 'cr-name', first));
+    c.append(ph, cap);
+    c.setAttribute('role', 'img');
+    c.setAttribute('aria-label', first);
+    return c;
+  }
+  /* a pick: a button; the headshot, then role, full name, "3 films" and +N, and any tags, never over the face */
+  function tileFor(r, s) {
+    if (r.pid == null) {
+      const c = el('div', 'cr-cell cr-tile cr-empty ' + (s.core ? 'cr-core' : 'cr-extra'));
+      c.append(el('span', 'lab cr-role', s.label), el('span', 'cr-opt', 'Empty'));
+      return c;
+    }
+    const pid = r.pid;
+    const p = who(pid);
+    const label = roleOf(s, pid);
+    const c = el('button', 'cr-cell cr-tile ' + (s.core ? 'cr-core' : 'cr-extra') + (isClosest(pid) ? ' cr-closest' : ''));
+    c.type = 'button';
+    c.dataset.pid = pid;
+    const ph = el('span', 'cr-photo');
+    ph.append(face(p.name, p.photo));
+    const cap = el('span', 'cr-cap');
+    /* "3 films", any tags (One-off / Longtime partner, Closest collaborator, Deep cut), then +N at the end */
+    const count = el('span', 'cr-count-row cr-settle');
+    count.append(el('span', 'cr-films', plural(r.films, 'film')));
+    if (shownLabel(r.films)) count.append(el('span', 'cr-chip cr-chip-s', shownLabel(r.films)));
+    if (isClosest(pid)) count.append(el('span', 'cr-chip cr-chip-s cr-chip-close', CLOSEST.chip));
+    if (r.deepCut) count.append(el('span', 'cr-chip cr-chip-s', 'Deep cut'));
+    count.append(pill(r.points));
+    cap.append(el('span', 'lab cr-role', label), el('span', 'cr-name', p.name), count);
+    c.append(ph, cap);
+    c.setAttribute('aria-label', label + ': ' + p.name + ', ' + connectionLine(r.films) + ', ' + plural(r.points, 'point') + (r.deepCut ? ', deep cut' : '') + (isClosest(pid) ? ', closest collaborator' : '') + '. Show their films and crossovers');
+    c.setAttribute('aria-pressed', 'false');
+    c.addEventListener('mouseenter', () => {
+      if (!hover.matches || busy()) return;
+      hov = pid;
+      applySel();
+    });
+    c.addEventListener('focus', () => {
+      if (busy()) return;
+      hov = pid;
+      applySel();
+    });
+    c.addEventListener('blur', () => {
+      if (hov !== pid) return;
+      hov = null;
+      applySel();
+    });
+    c.onclick = () => {
+      if (busy()) return;
+      if (sel === pid) sel = hov = null;
+      else sel = pid;
+      applySel();
+      /* under 1100px the details are a bottom sheet: bring the board to the top so the connectors stay in view */
+      if (sel != null && narrow.matches) {
+        const y = bwrap.getBoundingClientRect().top;
+        if (Math.abs(y - 8) > 4) window.scrollBy({ top: y - 8, behavior: reduced() ? 'auto' : 'smooth' });
+      }
+    };
+    return c;
+  }
+  board.addEventListener('mouseleave', () => {
+    if (hov == null || !hover.matches || board.contains(document.activeElement)) return;
+    hov = null;
+    applySel();
+  });
+  /* the board; with `seq` (positions in placement order) the actor lands first, then each pick */
+  function renderBoard(res, seq = null) {
+    board.replaceChildren(...Array.from({ length: 9 }, (_, pos) => {
+      const c = pos === 4 ? actorTile() : tileFor(res.slots.find((r) => r.pos === pos), slotAt(pos));
+      if (seq) {
+        const k = pos === 4 ? -1 : seq.indexOf(pos);
+        c.style.setProperty('--d', (pos === 4 ? 0 : k < 0 ? 300 + seq.length * LAND : 300 + k * LAND) + 'ms');
+        if (pos !== 4 && k < 0) c.classList.add('cr-rev-empty');
+      }
+      return c;
+    }));
+  }
+  const LAND = 220; // ms between picks landing
+
+  /* ---- selection: dim the others, connect the selected person to the picks they share crossover films with ---- */
+  function applySel() {
+    const a = shownRes ? active() : null;
+    const links = a == null ? [] : shownRes.crossovers.filter((l) => l.a === a || l.b === a);
+    const partners = new Set(links.map((l) => (l.a === a ? l.b : l.a)));
+    board.classList.toggle('cr-has-sel', a != null);
+    board.querySelectorAll('.cr-tile').forEach((t) => {
+      const pid = t.dataset.pid ? +t.dataset.pid : null;
+      t.classList.toggle('cr-sel', pid != null && pid === a);
+      t.classList.toggle('cr-dim', a != null && pid !== a && !partners.has(pid));
+      if (pid != null) t.setAttribute('aria-pressed', String(pid === sel));
+    });
+    drawLinks(a == null ? [] : links.map((l) => [a, l.a === a ? l.b : l.a]));
+    renderDetail(a);
+  }
+  /* connectors run in the gutters between squares, so no line ever crosses a face or a name */
+  function drawLinks(pairs, cls = '') {
     svg.replaceChildren();
-    pills.replaceChildren();
-    const links = connectorsFor(res).filter((l) => l.from != null && l.to != null);
-    const center = board.children[4];
-    if (activeLink != null && activeLink >= links.length) activeLink = null;
-    if (activeLink == null) xinfo.textContent = '';
-    if (!links.length || !center) return;
-    /* layout boxes (offsets ignore transforms, so a square still flying in is measured where it lands) */
-    const rel = (e) => ({ x0: e.offsetLeft, y0: e.offsetTop, x1: e.offsetLeft + e.offsetWidth, y1: e.offsetTop + e.offsetHeight });
-    const c = rel(center);
+    svg.setAttribute('class', 'cr-links' + (cls ? ' ' + cls : ''));
+    if (!pairs.length || board.children.length < 9) return;
     svg.setAttribute('viewBox', '0 0 ' + bwrap.offsetWidth + ' ' + bwrap.offsetHeight);
-    const w = c.x1 - c.x0;
-    const base = Math.max(6, w * 0.06);
-    const lane = Math.max(3, w * 0.028);
-    const lanes = Math.max(1, Math.floor((w * 0.17 - base) / lane) + 1);
-    const ring = (d) => {
-      const x0 = c.x0 + d;
-      const y0 = c.y0 + d;
-      const x1 = c.x1 - d;
-      const y1 = c.y1 - d;
-      const mx = (x0 + x1) / 2;
-      const my = (y0 + y1) / 2;
-      return [[x0, y0], [mx, y0], [x1, y0], [x1, my], [x1, y1], [mx, y1], [x0, y1], [x0, my]];
-    };
-    /* where a square's connector leaves it: the middle of its inner edge, or its inner corner */
-    const door = (pos) => {
-      const r = rel(board.children[pos]);
-      const mx = (r.x0 + r.x1) / 2;
-      const my = (r.y0 + r.y1) / 2;
-      return { 0: [r.x1, r.y1], 1: [mx, r.y1], 2: [r.x0, r.y1], 3: [r.x1, my], 5: [r.x0, my], 6: [r.x1, r.y0], 7: [mx, r.y0], 8: [r.x0, r.y0] }[pos];
-    };
-    const placed = [];
-    links.forEach((l, k) => {
-      const pts = ring(base + (k % lanes) * lane);
-      const a = STATION[l.from];
-      const b = STATION[l.to];
-      let diff = (b - a + 8) % 8;
-      const dir = diff <= 4 ? 1 : -1;
-      if (dir < 0) diff = 8 - diff;
-      const route = [];
-      for (let i = 0; i <= diff; i++) route.push((a + dir * i + 8) % 8);
-      let d = 'M' + door(l.from).join(' ') + ' L' + pts[route[0]].join(' ');
-      for (let i = 1; i < route.length; i++) {
-        const st = route[i];
-        if (st % 2 === 0 && i < route.length - 1) {
-          d += ' Q' + pts[st].join(' ') + ' ' + pts[route[i + 1]].join(' '); // round the corner
-          i++;
-        } else d += ' L' + pts[st].join(' ');
+    const B = [...board.children].map((e) => ({ x0: e.offsetLeft, y0: e.offsetTop, x1: e.offsetLeft + e.offsetWidth, y1: e.offsetTop + e.offsetHeight }));
+    const gx = [(B[0].x1 + B[1].x0) / 2, (B[1].x1 + B[2].x0) / 2]; // gutter right of column 0, 1
+    const gy = [(B[0].y1 + B[3].y0) / 2, (B[3].y1 + B[6].y0) / 2]; // gutter under row 0, 1
+    const mx = (b) => (b.x0 + b.x1) / 2;
+    const my = (b) => (b.y0 + b.y1) / 2;
+    const route = (from, to, o) => {
+      const [ra, ca, rb, cb] = [Math.floor(from / 3), from % 3, Math.floor(to / 3), to % 3];
+      const A = B[from];
+      const T = B[to];
+      if (ra === rb && Math.abs(ca - cb) === 1) return [[ca < cb ? A.x1 : A.x0, my(A) + o], [ca < cb ? T.x0 : T.x1, my(A) + o]];
+      if (ca === cb && Math.abs(ra - rb) === 1) return [[mx(A) + o, ra < rb ? A.y1 : A.y0], [mx(A) + o, ra < rb ? T.y0 : T.y1]];
+      if (ra === rb) {
+        const down = ra < 2;
+        const y = (down ? gy[ra] : gy[1]) + o;
+        return [[mx(A), down ? A.y1 : A.y0], [mx(A), y], [mx(T), y], [mx(T), down ? T.y1 : T.y0]];
       }
-      d += ' L' + door(l.to).join(' ');
-      const g = document.createElementNS(SVG, 'path');
-      g.setAttribute('d', d);
-      g.setAttribute('class', 'cr-link' + (activeLink === k ? ' on' : ''));
-      svg.append(g);
-      /* the pill: halfway along the route, nudged off a pill already there */
-      const n = route.length;
-      const P = (i) => pts[route[i]];
-      let [x, y] = n % 2 ? P((n - 1) / 2) : [(P(n / 2 - 1)[0] + P(n / 2)[0]) / 2, (P(n / 2 - 1)[1] + P(n / 2)[1]) / 2];
-      for (let t = 0; t < 8 && placed.some(([px, py]) => Math.abs(px - x) < 30 && Math.abs(py - y) < 20); t++) {
-        const cx = (c.x0 + c.x1) / 2;
-        const cy = (c.y0 + c.y1) / 2;
-        x += Math.abs(x - cx) > Math.abs(y - cy) ? 0 : 16 * (t % 2 ? -1 : 1) * (t + 1);
-        y += Math.abs(x - cx) > Math.abs(y - cy) ? 12 * (t % 2 ? -1 : 1) * (t + 1) : 0;
+      if (ca === cb) {
+        const right = ca < 2;
+        const x = (right ? gx[ca] : gx[1]) + o;
+        return [[right ? A.x1 : A.x0, my(A)], [x, my(A)], [x, my(T)], [right ? T.x1 : T.x0, my(T)]];
       }
-      /* never outside the score card: a pill may sit on another pill, never on a face or a name */
-      const padX = Math.max(12, w * 0.09);
-      const padY = Math.max(9, w * 0.065);
-      x = Math.min(c.x1 - padX, Math.max(c.x0 + padX, x));
-      y = Math.min(c.y1 - padY, Math.max(c.y0 + padY, y));
-      placed.push([x, y]);
-      const p = el('button', 'cr-xpill' + (activeLink === k ? ' on' : ''), '+' + l.points);
-      p.type = 'button';
-      p.style.left = x + 'px';
-      p.style.top = y + 'px';
-      const text = who(l.a).name + ' & ' + who(l.b).name + ': also together in ' + l.films.map((f) => f.title + ' (' + f.year + ')').join(', ') + '. +' + l.points;
-      p.setAttribute('aria-label', 'Crossover. ' + text);
-      const show = () => {
-        activeLink = k;
-        svg.querySelectorAll('.cr-link').forEach((x2, i) => x2.classList.toggle('on', i === k));
-        pills.querySelectorAll('.cr-xpill').forEach((x2, i) => x2.classList.toggle('on', i === k));
-        xinfo.textContent = text;
-      };
-      p.onmouseenter = show;
-      p.onfocus = show;
-      p.onclick = show;
-      if (activeLink === k) xinfo.textContent = text;
-      pills.append(p);
+      const dc = Math.sign(cb - ca);
+      const dr = Math.sign(rb - ra);
+      const xv = gx[dc > 0 ? ca : ca - 1] + o;
+      const yh = gy[dr > 0 ? rb - 1 : rb] + o;
+      return [[dc > 0 ? A.x1 : A.x0, my(A)], [xv, my(A)], [xv, yh], [mx(T), yh], [mx(T), dr > 0 ? T.y0 : T.y1]];
+    };
+    pairs.forEach(([a, b], k) => {
+      const from = posOf(a);
+      const to = posOf(b);
+      if (from == null || to == null) return;
+      const pts = route(from, to, (k % 3 - 1) * 3);
+      const path = document.createElementNS(SVG, 'path');
+      path.setAttribute('d', 'M' + pts.map((p) => p.join(' ')).join(' L'));
+      path.setAttribute('class', 'cr-link');
+      svg.append(path);
+      [pts[0], pts[pts.length - 1]].forEach(([x, y]) => {
+        const dot = document.createElementNS(SVG, 'circle');
+        dot.setAttribute('cx', x);
+        dot.setAttribute('cy', y);
+        dot.setAttribute('r', 3);
+        dot.setAttribute('class', 'cr-dot');
+        svg.append(dot);
+      });
     });
   }
-  new ResizeObserver(() => bwrap.isConnected && drawLinks(shownRes || liveRes())).observe(bwrap);
+  new ResizeObserver(() => bwrap.isConnected && !play.classList.contains('cr-revealing') && applySel()).observe(bwrap);
 
-  function scoreCard(total, sub) {
-    const c = el('div', 'cr-cell cr-scorecard');
-    const t = el('span', 'cr-sc-t');
-    const num = el('span', 'cr-sc-num');
-    num.append(el('span', 'cr-sc-pts', String(total)), el('span', 'cr-sc-unit', 'pts'));
-    t.append(el('span', 'lab cr-sc-l', 'Score'), num);
-    if (sub) t.append(el('span', 'cr-sc-sub', sub));
-    c.append(t);
-    c.setAttribute('role', 'status');
-    c.setAttribute('aria-label', 'Score: ' + total + ' points' + (sub ? ', ' + sub : ''));
-    return c;
+  /* the detail panel: the person's films with the actor, then their crossovers with the other picks on the board */
+  function filmRow(f) {
+    const x = el('div', 'cr-film');
+    const tt = el('p', 'cr-film-t');
+    tt.append(el('span', 'cr-rc-title', f.title), ', ' + f.year);
+    x.append(poster(f.poster, 'cr-poster cr-poster-s'), tt);
+    return x;
   }
-  function tileFor(r, s) {
-    const c = el('div', 'cr-cell cr-tile ' + (s.core ? 'cr-core' : 'cr-extra') + (r.pid == null ? ' cr-miss' : '') + (r.pid != null && isClosest(r.pid) ? ' cr-closest' : ''));
-    if (r.pid == null) {
-      c.append(el('span', 'cr-plus', '–'), el('span', 'lab cr-role', s.label), el('span', 'cr-opt', 'Empty'));
-      return c;
-    }
-    const p = who(r.pid);
-    const label = roleOf(s, r.pid);
-    const ph = el('span', 'cr-photo');
-    ph.append(face(p.name, p.photo), pill(r.points));
-    const cap = el('span', 'cr-cap');
-    const metaRow = el('span', 'cr-meta');
-    metaRow.append(el('span', 'lab cr-role', label), el('span', 'cr-films cr-settle', connectionLine(r.films)));
-    if (r.deepCut) metaRow.append(el('span', 'cr-chip cr-chip-s', 'Deep cut'));
-    cap.append(el('span', 'cr-name', p.name), metaRow);
-    c.append(ph, cap);
-    if (isClosest(r.pid)) c.append(el('span', 'cr-close-tag', 'Closest'));
-    c.setAttribute('role', 'img');
-    c.setAttribute('aria-label', label + ': ' + p.name + ', ' + connectionLine(r.films) + ', ' + r.points + ' points' + (r.crossover ? ', crossover' : '') + (r.deepCut ? ', deep cut' : '') + (isClosest(r.pid) ? ', ' + CLOSEST.chip.toLowerCase() : ''));
-    return c;
-  }
-  /* the board for a result; with `seq`, the squares land in that order (positions), one by one */
-  function renderResultBoard(res, sub, seq = null) {
-    board.classList.add('cr-done');
-    board.replaceChildren(...Array.from({ length: 9 }, (_, pos) => {
-      if (pos === 4) return scoreCard(seq ? 0 : res.total, sub);
-      const c = tileFor(res.slots.find((r) => r.pos === pos), slotAt(pos));
-      if (seq) {
-        const k = seq.indexOf(pos);
-        c.classList.add('cr-rev');
-        c.style.setProperty('--d', (k < 0 ? 0 : 300 + k * LAND) + 'ms');
-        if (k < 0) c.classList.add('cr-rev-empty');
-      }
-      return c;
-    }));
-  }
-  const LAND = 340; // ms between squares landing
-  let timers = [];
-  let skipReveal = null;
-  function countUp(to, ms) {
-    const n = board.children[4]?.querySelector('.cr-sc-pts');
-    if (!n) return;
-    const t0 = performance.now();
-    const step = (t) => {
-      if (!n.isConnected) return;
-      const k = Math.min(1, (t - t0) / ms);
-      n.textContent = String(Math.round(to * (1 - Math.pow(1 - k, 3))));
-      if (k < 1 && skipReveal) requestAnimationFrame(step);
-      else n.textContent = String(to);
-    };
-    requestAnimationFrame(step);
-  }
-
-  /* ---- results ---- */
-  const resultsList = el('div', 'cr-crewlist');
-  async function reveal(animate) {
-    const senderIds = theirPicks ? Object.values(theirPicks).filter((x) => x != null) : [];
-    const all = [...Object.values(picks), ...Object.values(bench), ...senderIds].filter((x) => x != null);
-    const both = D.pairGetter(await D.crossovers([...new Set(all)], anchor));
-    const mine = scoreCrew({ slots, picks: fullPicks(picks), collab, topActors, hintPoints: hintPoints(hints), missPoints: missCost(), shared: both });
-    const theirs = scoreCrew({ slots, picks: bench, collab, topActors, shared: both });
-    const sender = theirPicks ? scoreCrew({ slots, picks: theirPicks, collab, topActors, shared: both }) : null;
-    const pct = percentOf(mine.total, theirs.total);
-    play.classList.add('cr-done');
-    play.classList.remove('cr-phase-list');
-    play.classList.add('cr-phase-reveal');
-    chSay(true);
-    levels.querySelectorAll('.cr-seg-b').forEach((b) => b.setAttribute('aria-disabled', String(b.dataset.v !== level.id)));
-    const show = (which, seqOrder) => {
-      const res = which === 'mine' ? mine : theirs;
-      shownRes = res;
-      activeLink = null;
-      renderResultBoard(res, which === 'mine' ? pct + '% of the strongest' : 'Strongest crew', seqOrder);
-      board.setAttribute('aria-label', which === 'mine' ? 'Your crew' : 'The strongest crew we found');
-      [...seg.children].forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === which)));
-    };
-    seg.replaceChildren(...[['mine', 'Your crew'], ['bench', 'Strongest crew']].map(([v, t]) => {
-      const b = el('button', 'cr-seg-b', t);
-      b.type = 'button';
-      b.dataset.v = v;
-      b.onclick = () => {
-        show(v, null);
-        drawLinks(shownRes);
-      };
-      return b;
-    }));
-    const panel = el('div', 'cr-panel-res');
-    const missedLine = closestMissed();
-    panel.append(ch ? headToHeadBlock(mine, pct, sender) : scoreHero(mine, theirs, pct));
-    if (missedLine) panel.append(missedLine);
-    panel.append(breakdownBlock(mine), resultsCrew(mine), shareBlock(mine, pct), challengeBlock(mine, pct));
-    play.replaceChildren(anchorCell, boardCell, panel);
-    if (!animate) {
-      show('mine', null);
-      seg.hidden = false;
-      drawLinks(mine);
+  function renderDetail(a) {
+    if (a == null) {
+      detail.hidden = true;
+      detail.replaceChildren();
+      document.body.classList.remove('cr-sheet-open');
       return;
     }
-    /* the lineup: squares land in placement order, then connectors draw, pills pop, labels settle, the total counts up */
-    const seqOrder = [...order];
-    show('mine', seqOrder);
-    const landed = 300 + Math.max(0, seqOrder.length - 1) * LAND + 380;
-    const total = landed + 900;
-    play.classList.add('cr-revealing');
-    panel.classList.add('cr-wait');
-    countUp(mine.total, total);
-    const finish = () => {
-      if (!skipReveal) return;
-      skipReveal = null;
-      timers.forEach(clearTimeout);
-      timers = [];
-      play.classList.remove('cr-revealing');
-      play.classList.add('cr-revealed');
-      board.querySelectorAll('.cr-rev').forEach((c) => c.classList.remove('cr-rev'));
-      const n = board.children[4]?.querySelector('.cr-sc-pts');
-      if (n) n.textContent = String(mine.total);
-      if (!svg.childNodes.length) drawLinks(mine);
-      svg.classList.remove('cr-draw');
-      pills.classList.remove('cr-pop');
-      panel.classList.remove('cr-wait');
-      seg.hidden = false;
-      play.removeEventListener('pointerdown', finish);
-      document.removeEventListener('keydown', onKey);
+    const r = shownRes.slots.find((x) => x.pid === a);
+    const s = slotAt(r.pos);
+    const p = who(a);
+    const head2 = el('div', 'cr-dt-head');
+    const t = el('div', 'cr-dt-t');
+    t.append(el('span', 'lab cr-role', roleOf(s, a)), el('span', 'cr-dt-n', p.name),
+      el('span', 'cr-dt-m', plural(r.films, 'film') + ' with ' + first + ' · +' + r.points + (r.deepCut ? ' (deep cut +' + WEIGHTS.deepCut + ')' : '')));
+    const tags = el('span', 'cr-tags');
+    if (shownLabel(r.films)) tags.append(el('span', 'cr-chip cr-chip-s', shownLabel(r.films)));
+    if (isClosest(a)) tags.append(el('span', 'cr-chip cr-chip-s cr-chip-close', CLOSEST.chip));
+    if (tags.childNodes.length) t.append(tags);
+    const x = el('button', 'cr-dt-close', '×');
+    x.type = 'button';
+    x.setAttribute('aria-label', 'Close');
+    x.onclick = () => {
+      const back = board.querySelector('.cr-tile[data-pid="' + a + '"]');
+      sel = hov = null;
+      applySel();
+      back?.focus({ preventScroll: true });
+      hov = null;
+      applySel();
     };
-    const onKey = (e) => (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') && finish();
-    skipReveal = finish;
-    play.addEventListener('pointerdown', finish);
-    document.addEventListener('keydown', onKey);
-    timers.push(setTimeout(() => {
-      svg.classList.add('cr-draw');
-      pills.classList.add('cr-pop');
-      drawLinks(mine);
-    }, landed));
-    timers.push(setTimeout(finish, total + 400));
+    head2.append(face(p.name, p.photo, 'cr-row-f cr-dt-f', 'w185'), t, x);
+    const body = el('div', 'cr-dt-body');
+    const films = sharedFilms(anchor, a);
+    body.append(el('h3', 'lab cr-dt-h', 'With ' + first));
+    films.slice(0, 12).forEach((f) => body.append(filmRow(f)));
+    if (films.length > 12) body.append(el('p', 'cr-more', 'and ' + (films.length - 12) + ' more'));
+    body.append(el('h3', 'lab cr-dt-h', shownWhich === 'mine' ? 'Crossovers with your picks' : 'Crossovers in this entourage'));
+    const xs = shownRes.crossovers.filter((l) => l.a === a || l.b === a);
+    if (!xs.length) body.append(el('p', 'cr-dt-none', 'None: no film with ' + (shownWhich === 'mine' ? 'your other picks' : 'the others here') + ' without ' + first + '.'));
+    xs.forEach((l) => {
+      const g = el('div', 'cr-dt-g');
+      g.append(el('p', 'cr-dt-gh', '+' + l.points + ' with ' + who(l.a === a ? l.b : l.a).name));
+      l.films.forEach((f) => g.append(filmRow(f)));
+      body.append(g);
+    });
+    detail.replaceChildren(el('span', 'cr-dt-grab'), head2, body);
+    detail.setAttribute('aria-label', p.name + ': films and crossovers');
+    detail.hidden = false;
+    document.body.classList.toggle('cr-sheet-open', narrow.matches);
+  }
+  /* a tap outside the board and the panel clears the selection; so does Esc */
+  const outside = (e) => {
+    if (!main.isConnected) return document.removeEventListener('pointerdown', outside, true);
+    if ((sel == null && hov == null) || busy()) return;
+    if (e.target.closest && e.target.closest('.cr-tile[data-pid], .cr-detail, .cr-modal-scrim')) return;
+    sel = hov = null;
+    applySel();
+  };
+  const escClear = (e) => {
+    if (!main.isConnected) return document.removeEventListener('keydown', escClear);
+    if (e.key !== 'Escape' || (sel == null && hov == null) || document.querySelector('.cr-modal-scrim')) return;
+    const back = board.querySelector('.cr-tile[data-pid="' + active() + '"]');
+    sel = hov = null;
+    applySel();
+    if (back && back !== document.activeElement) back.focus({ preventScroll: true });
+    hov = null;
+    applySel();
+  };
+
+  /* ---- the score hero: the total (only here), a bar to the strongest entourage, where the points came from ---- */
+  function heroBlock(mine, benchTotal, pct, sender) {
+    const big = el('p', 'cr-total');
+    const num = el('span', 'cr-pts', String(mine.total));
+    big.append(num, el('span', 'cr-unit', ' pts'));
+    const meter = el('div', 'cr-meter');
+    meter.setAttribute('role', 'img');
+    meter.setAttribute('aria-label', mine.total + ' of ' + benchTotal + ' points');
+    const fill = el('span', 'cr-meter-fill');
+    meter.append(fill);
+    const mrow = el('div', 'cr-meter-row');
+    mrow.append(meter, el('span', 'cr-meter-l', mine.total + ' of ' + benchTotal));
+    const vs = el('p', 'cr-vs', RESULTS.vs(pct));
+    const srcs = el('ul', 'cr-srcs');
+    srcs.setAttribute('aria-label', 'Where the points came from');
+    breakdown(mine).forEach((b) => srcs.append(el('li', 'cr-src', b.text)));
+    heroEl.replaceChildren();
+    if (ch) {
+      const h = headToHead(mine.total, ch.score);
+      heroEl.append(el('p', 'cr-h2h-win', h.winner === 'tie' ? 'A tie at ' + plural(mine.total, 'point') + '.'
+        : h.winner === 'you' ? 'You win by ' + plural(h.by, 'point') + '.' : them + ' wins by ' + plural(h.by, 'point') + '.'));
+      if (h.winner === 'you') heroEl.classList.add('cr-beat');
+    }
+    heroEl.append(big, mrow, vs, srcs);
+    if (ch) heroEl.append(el('p', 'cr-h2h-them', them + ': ' + ch.score + ' pts (' + ch.percent + '%)'));
+    heroEl.setAttribute('aria-label', 'Your score');
+    const set = (n) => {
+      num.textContent = String(n);
+      fill.style.width = (benchTotal ? Math.min(100, (n / benchTotal) * 100) : 100) + '%';
+    };
+    set(mine.total);
+    return set;
   }
 
+  /* ---- actions: Challenge a friend (primary), Play again; one short line to pick your own ---- */
+  function actionsBlock(res, pct) {
+    const chal = el('button', 'cr-submit cr-primary', 'Challenge a friend');
+    chal.type = 'button';
+    chal.onclick = () => challengeSheet(res, pct);
+    const again = el('button', 'cr-ghost cr-again-b', 'Play again');
+    again.type = 'button';
+    /* the same kind (the daily's actors, or directors after a director), the same level */
+    again.onclick = () => {
+      const a = playAgainAnchor(kind === 'director' ? data.directors || [] : data.daily, { daily: dailyAnchor(featuredDateKey(), data.daily)?.id, played: playedToday(date) });
+      if (mode === 'play') store.set(LEVEL, level.id);
+      location.hash = a ? playHash(a.id, level.id) : PLAY_ROUTES.play;
+    };
+    const row = el('div', 'cr-actions-row');
+    row.append(chal, again);
+    const own = el('a', 'mc-link cr-own', 'Pick your own ' + (kind === 'director' ? 'director' : 'actor'));
+    own.href = PLAY_ROUTES.play;
+    const note = el('p', 'cr-again-note');
+    note.append(own);
+    if (mode === 'daily') note.append(' · Today’s result stays saved.');
+    actions.replaceChildren(row, note);
+  }
+  /* links use this page's own address: the preview on a preview, production once merged */
+  const here = location.origin + location.pathname;
+  /* the challenge sheet: an optional first name, Send challenge (share sheet or clipboard), and Copy my list */
+  function challengeSheet(res, pct) {
+    const body = el('div', 'cr-chs');
+    const fid = 'cr-chal-n-' + anchor.id;
+    const lab = el('label', 'lab cr-chal-l', 'Your first name (optional)');
+    lab.htmlFor = fid;
+    const input = el('input', 'cr-chal-in');
+    input.id = fid;
+    input.maxLength = NAME_MAX;
+    input.autocomplete = 'given-name';
+    input.value = sanitizeName(store.get(NAME) || '');
+    const send = el('button', 'cr-submit cr-primary', 'Send challenge');
+    send.type = 'button';
+    const said = el('span', 'cr-copied');
+    said.setAttribute('aria-live', 'polite');
+    const out = el('p', 'cr-chal-link');
+    const day = mode === 'daily' ? date : ch?.date || null;
+    send.onclick = () => {
+      const name = sanitizeName(input.value);
+      input.value = name;
+      store.set(NAME, name);
+      const link = here + PLAY_ROUTES.challenge + '?' + challengeQuery({ a: anchor.id, l: level.id, s: res.total, p: pct, c: encodeCrew(slots, picks), h: res.hintCost, m: res.missCost, n: name, d: day });
+      const text = challengeText({ name, total: res.total, percent: pct, anchorName: first, link });
+      out.textContent = text;
+      sendText(text, out, said, 'Link copied');
+    };
+    const copy = el('button', 'cr-textbtn', 'Copy my list');
+    copy.type = 'button';
+    const said2 = el('span', 'cr-copied');
+    said2.setAttribute('aria-live', 'polite');
+    const list = el('p', 'cr-chal-link');
+    copy.onclick = () => {
+      const names = slots.map((s) => picks[s.pos]).filter((x) => x != null).map((pid) => who(pid).name);
+      const text = RESULTS.list(first, mode === 'daily' ? 'Daily #' + number : null, names);
+      list.textContent = text;
+      copyText(text, list, said2);
+    };
+    const field = el('div', 'cr-chal-row');
+    field.append(input, send);
+    const copyRow = el('div', 'cr-chs-copy');
+    copyRow.append(copy, said2);
+    body.append(el('p', 'cr-chs-sub', RESULTS.challengeSub(first, level.name)), lab, field, said, out, copyRow, el('p', 'cr-chs-note', RESULTS.listNote), list);
+    modal({ title: 'Challenge a friend', body, label: 'Challenge a friend', foot: false, focus: input });
+  }
+
+  /* ---- below the board: the closest collaborator if missed, the head-to-head table, the breakdown ---- */
   function closestMissed() {
     if (!closest.ids.size || Object.values(picks).some(isClosest)) return null;
     const pid = [...closest.ids][0];
@@ -1170,31 +1278,12 @@ async function game(main, opts) {
     p.append(el('span', 'cr-chip cr-chip-close', CLOSEST.chip), ' ', CLOSEST.missed(who(pid).name, closest.films));
     return p;
   }
-  function scoreHero(mine, theirs, pct) {
-    const sec = el('div', 'cr-hero');
-    const big = el('p', 'cr-total');
-    big.append(el('span', 'cr-pts', String(mine.total)), el('span', 'cr-unit', ' pts'));
-    sec.append(el('p', 'lab cr-eyebrow', (mode === 'daily' ? 'Crew #' + number : 'Free play') + ' · ' + level.name), big, el('p', 'cr-vs', pct + '% of the strongest crew we found (' + theirs.total + ' pts)'));
-    if (pct > 100) sec.classList.add('cr-beat');
-    return sec;
-  }
-  /* a challenge's results: who won, both scores and percents, square by square, then the lines that make each total
-     (the sender's only when the link carries them; otherwise their total as shared, and the gap) */
-  function headToHeadBlock(mine, pct, sender) {
-    const sec = el('div', 'cr-hero cr-h2h');
-    const h = headToHead(mine.total, ch.score);
-    const verdict = h.winner === 'tie' ? 'A tie at ' + plural(mine.total, 'point') + '.'
-      : h.winner === 'you' ? 'You win by ' + plural(h.by, 'point') + '.' : them + ' wins by ' + plural(h.by, 'point') + '.';
-    const scores = el('div', 'cr-h2h-sc');
-    [['You', mine.total, pct, h.winner === 'you'], [them, ch.score, ch.percent, h.winner === 'them']].forEach(([name, pts, p, won]) => {
-      const c = el('div', 'cr-h2h-side' + (won ? ' cr-won' : ''));
-      const big = el('p', 'cr-total');
-      big.append(el('span', 'cr-pts', String(pts)), el('span', 'cr-unit', ' pts'));
-      c.append(el('p', 'lab cr-h2h-who', name), big, el('p', 'cr-vs', p + '% of the strongest'));
-      scores.append(c);
-    });
+  /* a challenge: square by square, then the lines that make each total (the sender's only when the link carries
+     them; otherwise their total as shared, and the gap) */
+  function h2hTable(mine, sender) {
+    const sec = el('div', 'cr-h2h');
     const table = el('table', 'cr-h2h-t');
-    const cap = el('caption', 'lab cr-eyebrow', 'Square by square');
+    const cap = el('caption', 'lab cr-eyebrow', 'Head-to-head');
     const thead = el('thead');
     const hr = el('tr');
     ['Square', 'You', them].forEach((t) => {
@@ -1217,7 +1306,6 @@ async function game(main, opts) {
       tr.append(th, cell(mine.slots.find((r) => r.pos === sl.pos)), cell(sender.slots.find((r) => r.pos === sl.pos)));
       tbody.append(tr);
     });
-    /* the lines that reconcile each player's squares with their total */
     const sum = (res) => res.slots.reduce((s, r) => s + r.points, 0);
     const cross = (res) => res.crossovers.reduce((s, l) => s + l.points, 0);
     const rec = reconcile({ squares: sum(sender), crossovers: cross(sender), hints: ch.hints, misses: ch.misses, shared: ch.score });
@@ -1226,9 +1314,7 @@ async function game(main, opts) {
       const tr = el('tr', cls);
       const th = el('th', 'cr-h2h-sq', label);
       th.scope = 'row';
-      const ta = el('td', 'cr-h2h-v', a);
-      const tb = el('td', 'cr-h2h-v', b);
-      tr.append(th, ta, tb);
+      tr.append(th, el('td', 'cr-h2h-v', a), el('td', 'cr-h2h-v', b));
       tfoot.append(tr);
     };
     const sg = (n) => (n < 0 ? '−' + -n : n > 0 ? '+' + n : '0');
@@ -1238,13 +1324,12 @@ async function game(main, opts) {
     line('Misses', sg(-mine.missCost), rec.known ? sg(-ch.misses) : 'not in link');
     line('Total', String(mine.total), rec.known && !rec.gap ? String(ch.score) : ch.score + ' as shared', 'cr-h2h-total');
     table.append(cap, thead, tbody, tfoot);
-    sec.append(el('p', 'lab cr-eyebrow', 'Challenge · ' + (number ? 'Daily #' + number + ' · ' : '') + level.name), el('p', 'cr-h2h-win', verdict), scores, table,
-      el('p', 'cr-brow-note', 'Each square: films together with ' + first + ' (up to ' + WEIGHTS.baseCap + ') plus any deep cut.'));
+    sec.append(table, el('p', 'cr-brow-note', 'Each square: films together with ' + first + ' (up to ' + WEIGHTS.baseCap + ') plus any deep cut.'));
     if (!rec.known) sec.append(el('p', 'cr-h2h-gap', them + '’s link was made before hints and misses were recorded, so we show their total as shared. ' + (rec.gap ? plural(Math.abs(rec.gap), 'point') + ' of it ' + (rec.gap > 0 ? 'isn’t' : 'is more than') + ' explained by their squares and crossovers.' : 'Their squares and crossovers add up to it.')));
     else if (rec.gap) sec.append(el('p', 'cr-h2h-gap', them + '’s lines add up to ' + plural(rec.total, 'point') + ', not the ' + ch.score + ' in the link: ' + (rec.gap > 0 ? plural(rec.gap, 'point') + ' more' : plural(-rec.gap, 'point') + ' fewer') + ' than these films explain. The film data may have changed since, or the link was edited.'));
-    if (h.winner === 'you') sec.classList.add('cr-beat');
     return sec;
   }
+  /* plain lines and the total; no film lists here (they live in the detail panel) */
   function breakdownBlock(res) {
     const sec = el('div', 'cr-break');
     sec.append(el('h2', 'lab cr-eyebrow', 'Breakdown'));
@@ -1252,81 +1337,110 @@ async function game(main, opts) {
       const row = el('div', 'cr-brow');
       row.append(el('span', 'cr-brow-k', b.key === 'misses' ? 'Misses (' + missed.length + ')' : b.key === 'hints' ? 'Hints (' + hints.length + ')' : b.label), el('span', 'cr-brow-v', b.text.slice(b.label.length + 1)));
       sec.append(row);
-      if (b.key === 'crossovers') {
-        sec.append(el('p', 'cr-brow-note', 'Two people in your crew who also made a film together without ' + first + '. +1 per film, up to +' + WEIGHTS.linkCap + ' per pair.'));
-        res.crossovers.forEach((l) => l.films.forEach((f) => sec.append(receipt(l, f))));
-      }
-      if (b.key === 'deep') sec.append(el('p', 'cr-brow-note', 'Deep cut: an actor who keeps coming back but isn’t one of ' + poss + ' five best-known regulars, +' + WEIGHTS.deepCut + '.'));
-      if (b.key === 'misses' && missed.length) sec.append(el('p', 'cr-brow-note', 'Picks who never worked with ' + first + ' in a crew role: ' + missed.map((id) => who(id).name || 'someone').join(', ') + '.'));
     });
+    const tot = el('div', 'cr-brow cr-brow-total');
+    tot.append(el('span', 'cr-brow-k', 'Total'), el('span', 'cr-brow-v', plural(res.total, 'pt')));
+    sec.append(tot);
     return sec;
   }
-  function resultsCrew(res) {
-    const sec = el('div', 'cr-rcrew');
-    sec.append(el('h2', 'lab cr-eyebrow', 'Your crew'), resultsList);
-    const rows = slots.map((s) => [s, res.slots.find((x) => x.pos === s.pos)]).filter(([, x]) => x.pid != null);
-    resultsList.replaceChildren(...rows.map(([s, x]) => pickRow(s, x, res, true)));
-    return sec;
-  }
-  /* links and share text use this page's own address: the preview on a preview, production once merged */
-  const here = location.origin + location.pathname; // links use this page's origin (previews link to previews)
-  function shareBlock(res, pct) {
-    const sec = el('div', 'cr-share');
-    const text = shareText({ number: mode === 'daily' ? number : null, total: res.total, percent: pct, result: res, hints: hints.length, misses: missed.length, level, url: here + (mode === 'daily' ? PLAY_ROUTES.daily : playHash(anchor.id, level.id)) });
-    const pre = el('pre', 'cr-share-t', text);
-    const share = el('button', 'cr-submit', 'Share');
-    share.type = 'button';
-    const done = el('span', 'cr-copied');
-    done.setAttribute('aria-live', 'polite');
-    share.onclick = () => sendText(text, pre, done, 'Copied');
-    const again = el('button', 'cr-ghost cr-again-b', 'Play again');
-    again.type = 'button';
-    /* the same kind of anchor (the daily's actors, or directors after a director), the same level */
-    again.onclick = () => {
-      const a = playAgainAnchor(kind === 'director' ? data.directors || [] : data.daily, { daily: dailyAnchor(featuredDateKey(), data.daily)?.id, played: playedToday(date) });
-      if (mode === 'play') store.set(LEVEL, level.id);
-      location.hash = a ? playHash(a.id, level.id) : PLAY_ROUTES.play;
+
+  /* ---- Submit: the results view, scrolled to the top; the reveal starts once the board is on screen ---- */
+  let timers = [];
+  let finishReveal = null;
+  function countUp(set, to, ms) {
+    const t0 = performance.now();
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / ms);
+      set(Math.round(to * (1 - Math.pow(1 - k, 3))));
+      if (k < 1 && finishReveal) requestAnimationFrame(step);
+      else set(to);
     };
-    const own = el('a', 'mc-link cr-own', 'pick your own anchor');
-    own.href = PLAY_ROUTES.play;
-    const row = el('div', 'cr-share-row');
-    row.append(share, again, done);
-    const sub = el('p', 'cr-share-sub');
-    sub.append(mode === 'daily' ? 'Play again deals a random actor in free play; your daily result stays saved. Or ' : 'Play again deals another random ' + kind + ' at ' + level.name + '. Or ', own, '.');
-    sec.append(el('h2', 'lab cr-eyebrow', 'Share'), pre, row, sub);
-    return sec;
+    requestAnimationFrame(step);
   }
-  /* Challenge a friend: a link with this anchor, level, score, percent, crew, hint and miss points (and the date for a
-     daily), sent with a line of text; no picks or squares in the text. */
-  function challengeBlock(res, pct) {
-    const sec = el('div', 'cr-chal');
-    const fid = 'cr-chal-n-' + anchor.id;
-    const lab = el('label', 'lab cr-chal-l', 'Your first name (optional)');
-    lab.htmlFor = fid;
-    const input = el('input', 'cr-chal-in');
-    input.id = fid;
-    input.maxLength = NAME_MAX;
-    input.autocomplete = 'given-name';
-    input.value = sanitizeName(store.get(NAME) || '');
-    const btn = el('button', 'cr-submit', 'Challenge a friend');
-    btn.type = 'button';
-    const said = el('span', 'cr-copied');
-    said.setAttribute('aria-live', 'polite');
-    const out = el('p', 'cr-chal-link');
-    const day = mode === 'daily' ? date : ch?.date || null;
-    btn.onclick = () => {
-      const name = sanitizeName(input.value);
-      input.value = name;
-      store.set(NAME, name);
-      const link = here + PLAY_ROUTES.challenge + '?' + challengeQuery({ a: anchor.id, l: level.id, s: res.total, p: pct, c: encodeCrew(slots, picks), h: res.hintCost, m: res.missCost, n: name, d: day });
-      const text = challengeText({ name, total: res.total, anchorName: first, link });
-      out.textContent = text;
-      sendText(text, out, said, 'Link copied');
+  async function reveal(animate, fromSubmit = false) {
+    const senderIds = theirPicks ? Object.values(theirPicks).filter((x) => x != null) : [];
+    const all = [...Object.values(picks), ...Object.values(bench), ...senderIds].filter((x) => x != null);
+    const both = D.pairGetter(await D.crossovers([...new Set(all)], anchor));
+    const mine = scoreCrew({ slots, picks: fullPicks(picks), collab, topActors, hintPoints: hintPoints(hints), missPoints: missCost(), shared: both });
+    const theirs = scoreCrew({ slots, picks: bench, collab, topActors, shared: both });
+    const sender = theirPicks ? scoreCrew({ slots, picks: theirPicks, collab, topActors, shared: both }) : null;
+    const pct = percentOf(mine.total, theirs.total);
+    play.classList.add('cr-done');
+    play.classList.remove('cr-phase-list');
+    play.classList.add('cr-phase-reveal');
+    /* the compact header; the premise, rules and level chips go */
+    resHead.textContent = [mode === 'daily' ? 'Daily #' + number : mode === 'challenge' ? 'Challenge' + (number ? ' · Daily #' + number : '') : 'Free play', first, level.name].join(' · ');
+    head.replaceChildren(resHead);
+    head.classList.add('cr-head-c');
+    const setHero = heroBlock(mine, theirs.total, pct, sender);
+    actionsBlock(mine, pct);
+    below.replaceChildren(...[closestMissed(), ch ? h2hTable(mine, sender) : null, breakdownBlock(mine)].filter(Boolean));
+    const show = (which, seqOrder = null) => {
+      shownWhich = which;
+      shownRes = which === 'mine' ? mine : theirs;
+      sel = hov = null;
+      renderBoard(shownRes, seqOrder);
+      board.setAttribute('aria-label', which === 'mine' ? RESULTS.mine : 'The strongest entourage we found');
+      [...seg.children].forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === which)));
+      if (!seqOrder) applySel();
     };
-    const field = el('div', 'cr-chal-row');
-    field.append(input, btn, said);
-    sec.append(el('h2', 'lab cr-eyebrow', 'Challenge a friend'), el('p', 'cr-share-sub cr-chal-sub', 'They get ' + first + ' at ' + level.name + ' and see your score; your crew stays hidden until they submit.'), lab, field, out);
-    return sec;
+    seg.replaceChildren(...[['mine', RESULTS.mine], ['bench', RESULTS.bench]].map(([v, t]) => {
+      const b = el('button', 'cr-seg-b', t);
+      b.type = 'button';
+      b.dataset.v = v;
+      b.onclick = () => !busy() && show(v);
+      return b;
+    }));
+    play.replaceChildren(mainCol, side);
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escClear);
+    if (fromSubmit) {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      resHead.focus({ preventScroll: true });
+    }
+    if (!animate) {
+      show('mine');
+      return;
+    }
+    /* the lineup: the actor, then the picks in placement order; labels settle; the score counts up in the hero and the
+       bar fills; the crossovers pulse once and fade back to the clean board */
+    const seqOrder = [...order];
+    show('mine', seqOrder);
+    setHero(0);
+    play.classList.add('cr-pre');
+    const landed = 300 + Math.max(0, seqOrder.length - 1) * LAND + 360;
+    const finish = () => {
+      if (!finishReveal) return;
+      finishReveal = null;
+      timers.forEach(clearTimeout);
+      timers = [];
+      io.disconnect();
+      play.classList.remove('cr-pre', 'cr-revealing');
+      play.classList.add('cr-revealed');
+      setHero(mine.total);
+      drawLinks([]);
+      play.removeEventListener('pointerdown', finish);
+      document.removeEventListener('keydown', onKey);
+      applySel();
+    };
+    const onKey = (e) => (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') && finish();
+    finishReveal = finish;
+    play.addEventListener('pointerdown', finish);
+    document.addEventListener('keydown', onKey);
+    const run = () => {
+      if (!finishReveal) return;
+      play.classList.remove('cr-pre');
+      play.classList.add('cr-revealing');
+      timers.push(setTimeout(() => countUp(setHero, mine.total, 900), landed - 300));
+      timers.push(setTimeout(() => drawLinks(mine.crossovers.map((l) => [l.a, l.b]), 'cr-pulse'), landed + 200));
+      timers.push(setTimeout(finish, landed + 1500));
+    };
+    const io = new IntersectionObserver((es) => {
+      if (!es.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      run();
+    }, { threshold: 0.6 });
+    io.observe(bwrap);
   }
 
   renderAll();
@@ -1336,7 +1450,7 @@ async function game(main, opts) {
     try {
       await reveal(false);
     } catch {
-      sb.say('Couldn’t score your saved crew. Reload to try again.', 'error');
+      sb.say('Couldn’t score your saved entourage. Reload to try again.', 'error');
     }
   }
 }
@@ -1363,11 +1477,25 @@ async function sendText(text, node, said, copied) {
   }
 }
 
+/* Copy a text to the clipboard (Copy my list), else select it for copying. */
+async function copyText(text, node, said) {
+  try {
+    await navigator.clipboard.writeText(text);
+    said.textContent = 'Copied';
+  } catch {
+    const r = document.createRange();
+    r.selectNodeContents(node);
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+    said.textContent = 'Select and copy the text above';
+  }
+}
+
 /*
- * A modal dialog (hint overlay, How to play): a scrim, a panel with a title and a close button; focus moves in, Tab
+ * A modal dialog (hint overlay, How to play, the challenge sheet): a scrim, a panel with a title and a close button; focus moves in, Tab
  * stays inside, Esc or the scrim closes it, focus returns to what opened it.
  */
-function modal({ title, body, label = title, onClose = () => {} }) {
+function modal({ title, body, label = title, onClose = () => {}, foot: withFoot = true, focus = null }) {
   const back = document.activeElement;
   const scrim = el('div', 'cr-modal-scrim');
   const box = el('div', 'cr-modal');
@@ -1386,7 +1514,9 @@ function modal({ title, body, label = title, onClose = () => {} }) {
   const ok = el('button', 'cr-submit', 'Close');
   ok.type = 'button';
   foot.append(ok);
-  box.append(headEl, inner, foot);
+  box.append(headEl, inner);
+  if (withFoot) box.append(foot);
+  else box.classList.add('cr-modal-s');
   scrim.append(box);
   document.body.append(scrim);
   document.body.classList.add('cr-modal-open');
@@ -1421,7 +1551,7 @@ function modal({ title, body, label = title, onClose = () => {} }) {
   scrim.addEventListener('pointerdown', (e) => e.target === scrim && close());
   x.onclick = close;
   ok.onclick = close;
-  ok.focus({ preventScroll: true });
+  (focus || (withFoot ? ok : x)).focus({ preventScroll: true });
   return close;
 }
 

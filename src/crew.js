@@ -15,7 +15,7 @@
  *      strongest crew we found").
  */
 import { isCountedCast } from './pairings.js';
-export { CONNECTION_LABELS, connectionLabel } from './crewCopy.js';
+export { CONNECTION_LABELS, connectionLabel, shownLabel } from './crewCopy.js';
 
 /* Starting values; see the tuning notes in CLAUDE.md ("Crew game"). */
 export const WEIGHTS = { baseCap: 10, linkCap: 3, deepCut: 2, deepCutTop: 5, deepCutMin: 2, wellScored: 3 };
@@ -57,7 +57,6 @@ export const missPoints = (n, L = LEVELS.standard) => Math.min(MISS_CAP, n * L.m
 export const isMiss = (res) => res.error === 'none' || res.error === 'otherRole';
 export const levelOf = (id) => LEVELS[id] || LEVELS.standard;
 export const KNOWN_FOR = 5; // posters in the "Known for" strip
-export const SHARE_URL = 'https://usualsuspects-film.vercel.app/#/play/daily';
 
 /*
  * The game's hash routes (Dec 2026): #/play → #/play/daily; #/play/daily; #/play/freeplay (the picker), a game is
@@ -325,9 +324,9 @@ export function pickMessage(res, { name, anchorName, kind, missCost = 0, capped 
     : 'actors and crew (composer, cinematographer, editor, writer or producer)';
   switch (res.error) {
     case 'anchor': return 'That’s ' + anchorName + '. Pick the people around them.';
-    case 'duplicate': return name + ' is already in your crew.';
-    case 'none': return name + ' isn’t part of ' + anchorName + '’s crew. Try someone else.' + cost;
-    case 'otherRole': return name + ' works on ' + anchorName + '’s films as ' + article(res.job) + ', but this crew is ' + crew + '. Try someone else.' + cost;
+    case 'duplicate': return name + ' is already in your entourage.';
+    case 'none': return name + ' isn’t part of ' + anchorName + '’s entourage. Try someone else.' + cost;
+    case 'otherRole': return name + ' works on ' + anchorName + '’s films as ' + article(res.job) + ', but this entourage is ' + crew + '. Try someone else.' + cost;
     case 'full': {
       const what = res.group === 'Actor' ? (kind === 'actor' ? 'co-star' : 'actor') + ' squares are'
         : res.group === 'Director' ? 'director square is' : 'Flex crew ' + (kind === 'actor' ? 'square is' : 'squares are');
@@ -563,23 +562,6 @@ export function playAgainAnchor(eligible, { daily, played = [] }, rnd = Math.ran
   return left.length ? left[Math.floor(rnd() * left.length)] : null;
 }
 
-/* ---------- share ---------- */
-/* No names: the level, the 3x3 in squares only (amber center, purple = a pick that scored 3+, dark = under 3 or
-   empty), then crossovers (points), misses and hints, then the link. */
-export function shareText({ number, total, percent, result, hints = 0, misses = 0, level = LEVELS.standard, url = SHARE_URL, W = WEIGHTS }) {
-  const by = new Map(result.slots.map((r) => [r.pos, r]));
-  const cell = (pos) => (pos === 4 ? '🟧' : (by.get(pos)?.points || 0) >= W.wellScored ? '🟪' : '⬛');
-  const grid = [0, 3, 6].map((row) => [0, 1, 2].map((c) => cell(row + c)).join('')).join('\n');
-  const cross = result.crossovers.reduce((s, l) => s + l.points, 0);
-  return [
-    'Usual Suspects Crew ' + (number ? '#' + number : '(free play)') + ' · ' + level.name,
-    total + ' pts · ' + percent + '%',
-    grid,
-    'Crossovers ' + cross + ' · Misses ' + misses + ' · Hints ' + hints,
-    url,
-  ].join('\n');
-}
-
 /* ---------- free play: who can anchor a crew (round 3c) ---------- */
 /* The Popular chips on the free-play picker: Tier 1 actors from the daily list (ids from src/crewData.json; a test
    checks each is there). */
@@ -596,11 +578,11 @@ export const PLAY_MIN_ACTORS = 6;
 export const playEligible = (c, kind) => c.films > 0 && c.actors >= PLAY_MIN_ACTORS && (kind !== 'actor' || c.directors >= 1);
 /* Why someone can't anchor, in plain words. pron: { obj: 'him' }. */
 export function ineligibleReason(c, kind, name, pron = { obj: 'them' }) {
-  if (!kind) return name + ' is known for ' + String(c.dept || 'other work').toLowerCase() + ', and a crew is built around an actor or a director.';
-  if (!c.films) return 'We found too few of ' + name + '’s films to build a crew.';
+  if (!kind) return name + ' is known for ' + String(c.dept || 'other work').toLowerCase() + ', and an entourage is built around an actor or a director.';
+  if (!c.films) return 'We found too few of ' + name + '’s films to build an entourage.';
   const who = kind === 'actor' ? 'co-stars' : 'actors';
-  if (c.actors < PLAY_MIN_ACTORS) return name + ' has ' + (c.actors ? 'only ' + c.actors : 'no') + ' well-known ' + who + ' with 2+ films together, and a crew needs ' + PLAY_MIN_ACTORS + '.';
-  return 'No well-known director has made 2+ films with ' + pron.obj + ', and a crew needs one.';
+  if (c.actors < PLAY_MIN_ACTORS) return name + ' has ' + (c.actors ? 'only ' + c.actors : 'no') + ' well-known ' + who + ' with 2+ films together, and an entourage needs ' + PLAY_MIN_ACTORS + '.';
+  return 'No well-known director has made 2+ films with ' + pron.obj + ', and an entourage needs one.';
 }
 /*
  * The closest eligible anchors to someone who can't anchor: the eligible people they made the most films with
@@ -701,7 +683,8 @@ export function parseChallenge(query, today) {
   return { ok: true, anchorId, level, score, percent, crew, hints: hints ?? null, misses: misses ?? null, name: sanitizeName(q.get('n')), date: date || null };
 }
 /* The share text for a challenge: no picks, no squares. */
-export const challengeText = ({ name, total, anchorName, link }) => (sanitizeName(name) || 'I') + ' scored ' + total + ' pts as ' + anchorName + '’s crew. Beat it? ' + link;
+/* "Ana scored 24 pts (39%) as Tom Hardy’s entourage. Beat it? <link>": no picks */
+export const challengeText = ({ name, total, percent, anchorName, link }) => (sanitizeName(name) || 'I') + ' scored ' + total + ' pts' + (percent == null ? '' : ' (' + percent + '%)') + ' as ' + anchorName + '’s entourage. Beat it? ' + link;
 /*
  * The sender's side of the head-to-head, from what the link carries: squares (films together plus deep cuts,
  * recomputed from c) and crossovers (recomputed) always; hints and misses only if the link has them (3d+). Returns

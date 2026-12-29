@@ -5,13 +5,13 @@ import {
   WEIGHTS, WELL_KNOWN, FLEX_ROLES, slotsFor, anchorKind, boardRoles, collaborators, rankRole, candidates, placePick,
   placedRole, pickMessage, mainJob, isMiss, missPoints, MISS_CAP, livePoints, scoreCrew, liveTotal, breakdown, connectorsFor,
   benchmarkPicks, franchiseOf, BENCH_PER_COLLECTION, THIN_BENCH, percentOf, nextHint, hintCostAt, sharedFilms, knownForVotes, wellKnownScore, isWellKnown, quantiles,
-  below, dailyAnchor, dailyEligible, playAgainAnchor, crewNumber, shareText, resultMeta, CREW_EPOCH, DAILY_MIN_BENCH,
-  SHARE_URL, PLAY_ROUTES, gameRoute, playHash, LEVELS, levelOf, hintPoints, knownFor, closestOf, reconcile, TIER1, isTier1, RANK_PER_COLLECTION,
+  below, dailyAnchor, dailyEligible, playAgainAnchor, crewNumber, resultMeta, CREW_EPOCH, DAILY_MIN_BENCH,
+  PLAY_ROUTES, gameRoute, playHash, LEVELS, levelOf, hintPoints, knownFor, closestOf, reconcile, TIER1, isTier1, RANK_PER_COLLECTION,
   POPULAR, gateCounts, playEligible, ineligibleReason, suggestAnchors, MAX_SCORE, sanitizeName, encodeCrew, decodeCrew,
   crewFits, challengeQuery, parseChallenge, challengeText, headToHead,
 } from '../src/crew.js';
 import { crewData, flexCandidates } from '../src/crewData.js';
-import { CONNECTION_LABELS, connectionLabel, connectionLine } from '../src/crewCopy.js';
+import { CONNECTION_LABELS, connectionLabel, connectionLine, shownLabel, HOW_TO, LEVEL_LINE, CLOSEST, RESULTS } from '../src/crewCopy.js';
 
 /* ---------- a small anchor: director 1 ----------
    actors 10-17 (10 in 14 films, 11..15 in 7..3, 16 in 2, 17 in 1); 18 an editor, 19 a producer, 20 a writer;
@@ -121,14 +121,14 @@ assert.deepEqual(place({}, 1), { error: 'anchor' });
 assert.deepEqual(place({ 1: 11 }, 11), { error: 'duplicate' });
 assert.deepEqual(place({}, 77), { error: 'none' });
 const msg = (res, name) => pickMessage(res, { name, anchorName: 'Brian De Palma', kind: 'director' });
-assert.equal(msg(place({}, 77), 'Meryl Streep'), 'Meryl Streep isn’t part of Brian De Palma’s crew. Try someone else.');
+assert.equal(msg(place({}, 77), 'Meryl Streep'), 'Meryl Streep isn’t part of Brian De Palma’s entourage. Try someone else.');
 assert.ok(isMiss(place({}, 21, { jobs: new Map([['Casting', 4]]) })), 'credited only off the board (casting): a miss');
 assert.ok(isMiss(place({}, 77)) && !isMiss(place({ 1: 11 }, 11)) && !isMiss(place({}, 1)), 'a miss: no shared project; duplicates and the anchor aren’t');
-assert.equal(pickMessage(place({}, 77), { name: 'X', anchorName: 'Y', kind: 'director', missCost: 1 }), 'X isn’t part of Y’s crew. Try someone else. −1.');
-assert.equal(pickMessage(place({}, 77), { name: 'X', anchorName: 'Y', kind: 'director', capped: true }), 'X isn’t part of Y’s crew. Try someone else. (Misses are capped: no more points off.)');
+assert.equal(pickMessage(place({}, 77), { name: 'X', anchorName: 'Y', kind: 'director', missCost: 1 }), 'X isn’t part of Y’s entourage. Try someone else. −1.');
+assert.equal(pickMessage(place({}, 77), { name: 'X', anchorName: 'Y', kind: 'director', capped: true }), 'X isn’t part of Y’s entourage. Try someone else. (Misses are capped: no more points off.)');
 assert.deepEqual(place({}, 21, { jobs: new Map([['Casting', 4]]) }), { error: 'otherRole', job: 'casting director' });
-assert.equal(msg(place({}, 21, { jobs: new Map([['Casting', 4]]) }), 'Lynn Stalmaster'), 'Lynn Stalmaster works on Brian De Palma’s films as a casting director, but this crew is actors and crew (composer, cinematographer, editor, writer or producer). Try someone else.');
-assert.equal(msg(place({}, 22, { jobs: new Map([['Executive Producer', 3], ['Sound', 1]]) }), 'Exec'), 'Exec works on Brian De Palma’s films as an executive producer, but this crew is actors and crew (composer, cinematographer, editor, writer or producer). Try someone else.', 'an executive producer is not a producer credit');
+assert.equal(msg(place({}, 21, { jobs: new Map([['Casting', 4]]) }), 'Lynn Stalmaster'), 'Lynn Stalmaster works on Brian De Palma’s films as a casting director, but this entourage is actors and crew (composer, cinematographer, editor, writer or producer). Try someone else.');
+assert.equal(msg(place({}, 22, { jobs: new Map([['Executive Producer', 3], ['Sound', 1]]) }), 'Exec'), 'Exec works on Brian De Palma’s films as an executive producer, but this entourage is actors and crew (composer, cinematographer, editor, writer or producer). Try someone else.', 'an executive producer is not a producer credit');
 assert.equal(mainJob(new Map([['Screenplay', 1], ['Story', 1], ['Producer', 2]])), 'writer', 'a tie between jobs goes to writer before producer');
 assert.equal(mainJob(new Map([['Actor', 2]])), null);
 assert.equal(mainJob(new Map([['Production Design', 8]])), 'production designer');
@@ -301,8 +301,9 @@ assert.ok(![...names.values()].some((n) => text0.includes('"' + n + '"')), 'no n
 
 /* connection labels and the closest collaborator */
 assert.deepEqual([1, 2, 3, 4, 6, 7, 9, 10, 25].map(connectionLabel), ['One-off', 'Repeat', 'Repeat', 'Regular', 'Regular', 'Go-to', 'Go-to', 'Longtime partner', 'Longtime partner']);
-assert.equal(connectionLine(7), '7 films · Go-to');
-assert.equal(connectionLine(1), '1 film · One-off');
+/* the UI names only the extremes; the middle thresholds stay in the constants */
+assert.deepEqual([1, 2, 3, 6, 9, 10, 14].map(connectionLine), ['1 film · One-off', '2 films', '3 films', '6 films', '9 films', '10 films · Longtime partner', '14 films · Longtime partner']);
+assert.deepEqual([1, 5, 10].map(shownLabel), ['One-off', null, 'Longtime partner']);
 assert.equal(CONNECTION_LABELS.length, 5);
 const cl = closestOf(collab, slots);
 assert.deepEqual([[...cl.ids].sort(), cl.films], [[10, 30, 40], 14], 'the most films across all roles; ties share it');
@@ -390,19 +391,12 @@ const two = { ...idx, films: [idx.films[0], { ...idx.films[0], id: 901 }] };
 const wk = await D.wellKnownRanked(two, collaborators(two), { decades: { 2000: 1000 }, roles: { Actor: { pop: lin(0, 10), kv: lin(0, 40) } } }, { Actor: 1 });
 assert.deepEqual(wk.ranked.Actor, [2], 'the billed, popular lead is well-known');
 
-/* share: no names; squares only (amber center, purple 3+, dark under 3 or empty); crossovers, misses, hints; the link */
-const text = shareText({ number: 12, total: hinted.total, percent: 84, result: hinted, hints: 2, misses: 1 });
-const lines = text.split('\n');
-assert.deepEqual(lines, [
-  'Usual Suspects Crew #12 · Standard',
-  hinted.total + ' pts · 84%',
-  '⬛🟪⬛', // 17 (1 film), 10 (+10), empty
-  '🟪🟧🟪', // 12 (+6), score, 11 (+7)
-  '🟪🟪⬛', // 30 (+10), 16 (2 films + deep cut = 4), empty
-  'Crossovers 4 · Misses 1 · Hints 2',
-  SHARE_URL,
-]);
-assert.equal(SHARE_URL, 'https://usualsuspects-film.vercel.app/#/play/daily');
+/* 3e: no share text with squares; the only share is the challenge. No emoji or squares in any player copy. */
+const copy = JSON.stringify([HOW_TO, LEVEL_LINE, CLOSEST.chip, CLOSEST.missed('X', 3), RESULTS.vs(39), RESULTS.mine, RESULTS.bench, RESULTS.listNote]);
+assert.ok(!/\p{Extended_Pictographic}|[⬛⬜🟧🟪]/u.test(copy), 'no emoji or squares');
+assert.ok(!/\b(crew|anchor)\b/i.test(copy.replace(/other crew|Flex crew/g, '')), 'player copy says entourage and actor, not crew or anchor');
+assert.equal(RESULTS.vs(39), '39% of the strongest entourage we found');
+assert.equal(RESULTS.list('Tom Hardy', 'Daily #15', ['A', 'B']), 'My entourage for Tom Hardy (Daily #15): A, B');
 
 /* routes: #/play/daily, #/play/freeplay(?a=&l=), #/play/challenge?…; old #/crew links redirect forever, query kept */
 const C3 = 'a=1231&l=standard&s=26&p=46&c=y9.18kb.30h.34.y5&n=Ana';
@@ -430,9 +424,6 @@ for (const h of ['#/', '#/p/500', '#/player', '#/play/other', '#/crew/x', '#/cre
 assert.equal(playHash(1231, 'standard'), '#/play/freeplay?a=1231');
 assert.equal(playHash(1231, 'expert'), '#/play/freeplay?a=1231&l=expert');
 assert.deepEqual(PLAY_ROUTES, { daily: '#/play/daily', play: '#/play/freeplay', challenge: '#/play/challenge' });
-assert.ok(![...names.values()].some((n) => text.includes(n)), 'no names in the share text');
-assert.ok(!/[⭐⬜]/u.test(text), 'no stars, only squares');
-assert.equal(shareText({ number: null, total: 1, percent: 2, result: hinted, level: LEVELS.expert, url: 'https://usualsuspects-film.vercel.app/' + playHash(1, 'expert') }).split('\n')[0], 'Usual Suspects Crew (free play) · Expert', 'the level is in the share text');
 
 /* Play again: a random eligible anchor, never today's daily, never one played today */
 const pool = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
@@ -460,10 +451,10 @@ assert.equal(playAgainAnchor(pool, { daily: 1 }, () => 0.99).id, 4);
   assert.ok(!playEligible({ films: 9, actors: 5, directors: 3 }, 'actor'), 'six actors');
   assert.ok(aSlots.length === 8);
   const him = { obj: 'him' };
-  assert.equal(ineligibleReason({ films: 30, actors: 8, directors: 0 }, 'actor', 'Will Ferrell', him), 'No well-known director has made 2+ films with him, and a crew needs one.');
+  assert.equal(ineligibleReason({ films: 30, actors: 8, directors: 0 }, 'actor', 'Will Ferrell', him), 'No well-known director has made 2+ films with him, and an entourage needs one.');
   assert.match(ineligibleReason({ films: 30, actors: 3 }, 'actor', 'X', him), /only 3 well-known co-stars/);
   assert.match(ineligibleReason({ films: 30, actors: 0 }, 'director', 'X', him), /no well-known actors/);
-  assert.match(ineligibleReason({ dept: 'Sound' }, null, 'Hans Zimmer'), /known for sound, and a crew is built around an actor or a director/);
+  assert.match(ineligibleReason({ dept: 'Sound' }, null, 'Hans Zimmer'), /known for sound, and an entourage is built around an actor or a director/);
   /* suggestions: eligible people they worked with most, then Popular; never the skipped */
   const spool = [{ id: 10, name: 'Ten' }, { id: 11, name: 'Eleven' }, { id: 12, name: 'Twelve' }, ...data.daily];
   assert.deepEqual(suggestAnchors({ collab, pool: spool, skip: [11] }).map((p) => p.id), [10, 12, 13].filter((id) => spool.some((p) => p.id === id)).concat(POPULAR).slice(0, 3));
@@ -534,8 +525,8 @@ assert.equal(playAgainAnchor(pool, { daily: 1 }, () => 0.99).id, 4);
   assert.equal(why('a=380&l=easy&s=50&p=80&c=<b>'), 'crew');
   assert.equal(parseChallenge('a=380&l=easy&s=50&p=80&n=' + encodeURIComponent('<img src=x onerror=alert(1)>Bob'), today).name, 'Bob');
   /* text: no picks, no squares */
-  assert.equal(challengeText({ name: 'Ana', total: 57, anchorName: 'Julianne Moore', link: 'L' }), 'Ana scored 57 pts as Julianne Moore’s crew. Beat it? L');
-  assert.equal(challengeText({ name: '', total: 5, anchorName: 'X', link: 'L' }), 'I scored 5 pts as X’s crew. Beat it? L');
+  assert.equal(challengeText({ name: 'Ana', total: 24, percent: 39, anchorName: 'Tom Hardy', link: 'L' }), 'Ana scored 24 pts (39%) as Tom Hardy’s entourage. Beat it? L');
+  assert.equal(challengeText({ name: '', total: 5, percent: 8, anchorName: 'X', link: 'L' }), 'I scored 5 pts (8%) as X’s entourage. Beat it? L');
   assert.deepEqual(headToHead(50, 44), { winner: 'you', by: 6 });
   assert.deepEqual(headToHead(44, 50), { winner: 'them', by: 6 });
   assert.deepEqual(headToHead(7, 7), { winner: 'tie', by: 0 });
