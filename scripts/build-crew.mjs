@@ -30,7 +30,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crewData } from '../src/crewData.js';
-import { collaborators, candidates, rankRole, dailyEligible, knownForVotes, quantiles, wellKnownScore, isWellKnown, WELL_KNOWN, slotsFor, benchmarkPicks, bestRole, benchNeed, scoreCrew, placedRole, DAILY_MIN_BENCH, TIER1, isTier1, WEIGHTS } from '../src/crew.js';
+import { collaborators, candidates, rankRole, dailyEligible, knownForVotes, quantiles, wellKnownScore, isWellKnown, WELL_KNOWN, slotsFor, benchmarkPicks, gateCounts, benchNeed, scoreCrew, placedRole, DAILY_MIN_BENCH, TIER1, isTier1, WEIGHTS } from '../src/crew.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'src/crewData.json');
@@ -273,8 +273,7 @@ for (const a of anchors) {
   const picks = benchmarkPicks(aSlots, ranked, collab);
   const shared = data.pairGetter(await data.crossovers(Object.values(picks), anchor));
   const res = scoreCrew({ slots: aSlots, picks, collab, topActors: ranked.Actor, shared });
-  const actors = (ranked.Actor || []).filter((id) => bestRole(aSlots, collab, id) === 'Actor').length;
-  const dirs = (ranked.Director || []).filter((id) => bestRole(aSlots, collab, id) === 'Director').length;
+  const { actors, directors: dirs } = gateCounts(aSlots, collab, ranked); // the same count as free play's gate
   const why = [
     !isTier1(tier) && 'below Tier 1 (' + tier.toFixed(2) + ')',
     actors < 6 && actors + ' well-known co-stars',

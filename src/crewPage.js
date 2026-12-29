@@ -1,5 +1,6 @@
 /*
- * "Assemble the crew" page (#/crew daily, #/crew/play free play, #/crew/play/<id> free play with an anchor).
+ * "Assemble the crew" page (#/crew daily; #/crew/play the free-play picker; #/crew/play/<id>?l=<level> free play with an
+ * anchor; #/crew/challenge?a&l&s&p&c&n[&d] a friend's challenge, see parseChallenge in src/crew.js).
  * Rules in src/crew.js, data in src/crewData.js. Main.js passes its page chrome (shell, footer, logo cell) in, so
  * this module never imports main.js.
  *
@@ -20,6 +21,8 @@ import {
   WEIGHTS, LEVELS, levelOf, anchorKind, slotsFor, collaborators, placePick, placedRole, pickMessage, removePick,
   swapsLeft, livePoints, scoreCrew, liveTotal, breakdown, connectorsFor, benchmarkPicks, benchNeed, percentOf, dailyAnchor,
   crewNumber, shareText, nextHint, hintPoints, sharedFilms, foundHints, knownFor, resultMeta, playAgainAnchor, SHARE_URL,
+  POPULAR, gateCounts, playEligible, ineligibleReason, suggestAnchors, parseChallenge, challengeQuery, challengeText,
+  encodeCrew, decodeCrew, crewFits, sanitizeName, headToHead, NAME_MAX,
 } from './crew.js';
 
 const el = (tag, cls, txt) => {
@@ -34,6 +37,43 @@ const D = crewData(api);
 const STORE = 'us-crew-';
 const PLAYED = 'us-crew-played-';
 const LEVEL = 'us-crew-level'; // the last level chosen in free play
+const NAME = 'us-crew-name'; // the first name last put on a challenge link
+const CHALLENGE = 'us-crew-ch-'; // a challenge game in progress, by link (never the daily's own save)
+/* a one-line message (and suggested anchors) for the picker after a bad link or an anchor who can't anchor */
+let notice = null;
+const bounce = (text, suggest = []) => {
+  notice = { text, suggest };
+  location.replace('#/crew/play');
+};
+const pronouns = (p) => (p.gender === 2 ? { subj: 'he', obj: 'him', poss: 'his' } : p.gender === 1 ? { subj: 'she', obj: 'her', poss: 'her' } : { subj: p.name, obj: p.name, poss: p.name + '’s' });
+/* the anchors we already know can anchor: the daily's actors and the directors list */
+const listed = (data, id) => data.daily.some((d) => d.id === id) || (data.directors || []).some((d) => d.id === id);
+const anchorPool = (data) => [...data.daily, ...(data.directors || [])];
+const playHash = (id, level) => '#/crew/play/' + id + (level && level !== 'standard' ? '?l=' + level : '');
+/*
+ * Can this person anchor a free-play crew? Listed anchors pass at once; anyone else is read (their films, then the
+ * well-known check, the same calls the game makes, so they are cached for it). Returns { ok, anchor?, reason?,
+ * suggest? } (suggest: three eligible anchors they worked with most, then Popular).
+ */
+const SUGGEST_FROM = 20; // someone who can't anchor (a composer, say): their most-voted films, for the suggestions
+async function checkAnchor(id, data, onProgress, dept = null) {
+  const anchor = await D.anchorIndex(id, onProgress, dept && !anchorKind(dept) ? SUGGEST_FROM : Infinity);
+  const kind = anchorKind(anchor.dept);
+  const collab = collaborators(anchor);
+  const c = { films: anchor.films.length, actors: 0, directors: 0, dept: anchor.dept };
+  if (kind && listed(data, id)) return { ok: true, anchor, kind, collab };
+  if (kind && c.films) {
+    const slots = slotsFor(kind);
+    const { ranked } = await D.wellKnownRanked(anchor, collab, data.wellKnown, benchNeed(slots));
+    Object.assign(c, gateCounts(slots, collab, ranked));
+  }
+  if (kind && playEligible(c, kind)) return { ok: true, anchor, kind, collab };
+  return {
+    ok: false, anchor, kind, collab,
+    reason: ineligibleReason(c, kind, anchor.name, pronouns(anchor)),
+    suggest: suggestAnchors({ collab, pool: anchorPool(data), skip: [id, dailyAnchor(featuredDateKey(), data.daily)?.id] }),
+  };
+}
 let dataFile = null;
 const loadData = () => (dataFile ||= import('./crewData.json').then((m) => m.default));
 const store = {
@@ -57,6 +97,11 @@ const markPlayed = (date, id) => {
   if (!list.includes(id)) store.set(PLAYED + date, [...list, id]);
 };
 /* what a collaborator did on a film, for the film hint: "directed Taxi Driver" */
+const LEVEL_LINE = {
+  easy: 'Easy: the Known for posters from the start, unlimited hints at 1 point each, unlimited swaps.',
+  standard: 'Standard: 3 hints, 3 swaps. Same rules as the daily.',
+  expert: 'Expert: 1 hint, 1 swap, no Known for posters.',
+};
 const HINT_VERB = { Actor: 'was in', Director: 'directed', Composer: 'scored', Cinematographer: 'shot', Editor: 'edited', Writer: 'wrote', Producer: 'produced' };
 const ROLE_NOUN = { Actor: 'actor', Director: 'director', Composer: 'composer', Cinematographer: 'cinematographer', Editor: 'editor', Writer: 'writer', Producer: 'producer' };
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
@@ -88,8 +133,9 @@ function poster(path, cls = 'cr-poster') {
 const pill = (n) => el('span', 'cr-pill', n < 0 ? '−' + -n : '+' + n);
 
 /* ---------- page ---------- */
-/* chrome: { shell(), footer(), logoCell(), appName }. mode: 'daily' | 'play'. anchorId: free play's anchor, if any. */
-export function crewPage(chrome, mode, anchorId = null) {
+/* chrome: { shell(), footer(), logoCell(), appName }. mode: 'daily' | 'play' | 'challenge'. anchorId: free play's
+   anchor, if any. params: the hash's query (free play: l = level; a challenge: see parseChallenge). */
+export function crewPage(chrome, mode, anchorId = null, params = new URLSearchParams()) {
   const frame = chrome.shell();
   const nav = el('header', 'band pnav cr-nav');
   const home = el('a', 'logo');
@@ -113,8 +159,33 @@ export function crewPage(chrome, mode, anchorId = null) {
     return;
   }
   if (mode === 'daily') return daily(main);
+  if (mode === 'challenge') return challenge(main, params);
   if (anchorId == null) return chooseAnchor(main);
-  return game(main, { anchorId: +anchorId, mode: 'play', date: featuredDateKey(), level: store.get(LEVEL) || 'standard' });
+  const l = params.get('l');
+  return game(main, { anchorId: +anchorId, mode: 'play', date: featuredDateKey(), level: Object.hasOwn(LEVELS, l || '') ? l : store.get(LEVEL) || 'standard' });
+}
+
+/* A challenge link: check what can be checked without data, then (a daily challenge) that the anchor is the date's
+   daily, then play it. Anything wrong sends the player to the picker with one line. */
+const BAD_LINK = 'That challenge link doesn’t work: it may have been changed or cut short. Pick an anchor to play instead.';
+async function challenge(main, params) {
+  const today = featuredDateKey();
+  const ch = parseChallenge(params, today);
+  if (!ch.ok) return bounce(BAD_LINK);
+  if (ch.date) {
+    const status = el('p', 'band cr-note', 'Dealing the challenge…');
+    main.append(status);
+    let data;
+    try {
+      data = await loadData();
+    } catch {
+      status.textContent = 'Couldn’t load the challenge. Check your connection and try again.';
+      return;
+    }
+    if (dailyAnchor(ch.date, data.daily)?.id !== ch.anchorId) return bounce(BAD_LINK);
+    status.remove();
+  }
+  game(main, { anchorId: ch.anchorId, mode: 'challenge', date: today, number: ch.date ? crewNumber(ch.date) : null, level: ch.level, challenge: ch, key: CHALLENGE + params.toString() });
 }
 
 async function daily(main) {
@@ -133,33 +204,115 @@ async function daily(main) {
   game(main, { anchorId: a.id, mode: 'daily', date, number: crewNumber(date), ref: data.wellKnown, level: 'standard' });
 }
 
-/* Free play without an anchor: search for a director or an actor, or deal a random actor or director. */
+/*
+ * Free play's picker: search anyone (checked: can they anchor a crew? if not, why, and three anchors to try instead),
+ * the Popular chips, Surprise me (a random daily-list actor, never today's daily), a random director, and the level.
+ */
 function chooseAnchor(main) {
+  const date = featuredDateKey();
+  let level = levelOf(store.get(LEVEL) || 'standard');
   const head = el('section', 'band cr-head');
-  head.append(el('p', 'lab cr-eyebrow', 'Assemble the crew · Free play'), el('h1', 'cr-title', 'Pick an anchor'), el('p', 'cr-lede', 'Any director or actor. You’ll build the crew around them.'));
+  head.append(el('p', 'lab cr-eyebrow', 'Assemble the crew · Free play'), el('h1', 'cr-title', 'Pick an anchor'), el('p', 'cr-lede', 'Any actor or director with enough well-known collaborators. You’ll build the crew around them.'));
   const box = el('div', 'band cr-pick');
-  const sb = searchBox('Search a director or an actor', (r) => {
-    if (!anchorKind(r.dept)) return sb.say('Pick a director or an actor. ' + r.name + ' is known for ' + String(r.dept || 'other work').toLowerCase() + '.', 'error');
-    location.hash = '#/crew/play/' + r.id;
+  const note = el('div', 'cr-notice');
+  note.setAttribute('role', 'status');
+  const chipLinks = [];
+  const chip = (p) => {
+    const a = el('a', 'cr-chip-a', p.name);
+    a.dataset.id = p.id;
+    a.href = playHash(p.id, level.id);
+    chipLinks.push(a);
+    return a;
+  };
+  const say = (text, suggest = []) => {
+    note.replaceChildren();
+    if (!text) return;
+    note.append(el('p', 'cr-notice-t', text));
+    if (suggest.length) {
+      const row = el('div', 'cr-chips');
+      row.append(el('span', 'lab cr-chips-l', 'Try'), ...suggest.map(chip));
+      note.append(row);
+    }
+  };
+  let seq = 0;
+  const sb = searchBox('Search an actor or a director', async (r) => {
+    const my = ++seq;
+    sb.show(false);
+    sb.say('Checking ' + r.name + '…');
+    say('');
+    let data;
+    let res;
+    try {
+      data = await loadData();
+      if (anchorKind(r.dept) && listed(data, r.id)) return void (location.hash = playHash(r.id, level.id));
+      res = await checkAnchor(r.id, data, (n, of) => my === seq && sb.say('Checking ' + r.name + '’s films… ' + n + ' / ' + of), r.dept);
+    } catch {
+      if (my === seq) sb.say('Couldn’t check ' + r.name + '. Try again in a moment.', 'error');
+      return;
+    }
+    if (my !== seq || !main.isConnected) return;
+    if (res.ok) {
+      location.hash = playHash(r.id, level.id);
+      return;
+    }
+    sb.say('');
+    say(res.reason, res.suggest);
   });
-  const deal = (kind) => {
-    const b = el('button', 'cr-ghost cr-random', 'Deal me a random ' + kind);
+  const deals = el('div', 'cr-deals');
+  const deal = (label, kind) => {
+    const b = el('button', kind === 'actor' ? 'cr-submit cr-random' : 'cr-ghost cr-random', label);
     b.type = 'button';
     b.onclick = async () => {
-      const date = featuredDateKey();
       const data = await loadData().catch(() => null);
       if (!data) return sb.say('Couldn’t load the list. Try again in a moment.', 'error');
-      const a = playAgainAnchor(kind === 'actor' ? data.daily : data.directors, { daily: dailyAnchor(date, data.daily).id, played: playedToday(date) });
-      if (a) location.hash = '#/crew/play/' + a.id;
-      else sb.say('You’ve played every ' + kind + ' on our list today. Search for anyone instead.');
+      const list = kind === 'actor' ? data.daily : data.directors || [];
+      const daily = dailyAnchor(date, data.daily)?.id;
+      /* someone not played today; once everyone has been, anyone but today's daily */
+      const a = playAgainAnchor(list, { daily, played: playedToday(date) }) || playAgainAnchor(list, { daily });
+      if (a) location.hash = playHash(a.id, level.id);
     };
     return b;
   };
-  const deals = el('div', 'cr-deals');
-  deals.append(deal('actor'), deal('director'));
-  box.append(sb.root, deals);
+  deals.append(deal('Surprise me', 'actor'), deal('A random director', 'director'));
+  const popular = el('div', 'cr-chips cr-popular');
+  popular.append(el('span', 'lab cr-chips-l', 'Popular'));
+  /* level: the chips (as in a game), remembered for next time */
+  const levels = el('div', 'cr-levels');
+  const levelNote = el('p', 'cr-level-note');
+  const seg = el('div', 'cr-seg cr-level-seg');
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', 'Level');
+  const renderLevel = () => {
+    [...seg.children].forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === level.id)));
+    levelNote.textContent = LEVEL_LINE[level.id];
+    chipLinks.forEach((a) => (a.href = playHash(+a.dataset.id, level.id)));
+  };
+  Object.values(LEVELS).forEach((L) => {
+    const b = el('button', 'cr-seg-b', L.name);
+    b.type = 'button';
+    b.dataset.v = L.id;
+    b.onclick = () => {
+      level = L;
+      store.set(LEVEL, L.id);
+      renderLevel();
+    };
+    seg.append(b);
+  });
+  levels.append(el('span', 'lab cr-level-l', 'Level'), seg);
+  box.append(levels, levelNote, sb.root, note, popular, deals);
   main.append(head, box);
-  sb.input.focus();
+  renderLevel();
+  if (notice) {
+    say(notice.text, notice.suggest);
+    notice = null;
+  }
+  loadData().then((data) => {
+    if (!main.isConnected) return;
+    const daily = dailyAnchor(date, data.daily)?.id;
+    const byId = new Map(data.daily.map((d) => [d.id, d]));
+    popular.append(...POPULAR.filter((id) => id !== daily && byId.has(id)).map((id) => chip(byId.get(id))));
+  }, () => {});
+  if (!matchMedia('(pointer: coarse)').matches) sb.input.focus();
 }
 
 /*
@@ -284,7 +437,7 @@ async function game(main, opts) {
   let level = levelOf(mode === 'daily' ? 'standard' : opts.level);
   const head = el('section', 'band cr-head');
   const status = el('p', 'cr-sub', 'Loading…');
-  const eyebrow = mode === 'daily' ? 'Daily #' + number : 'Free play';
+  const eyebrow = mode === 'daily' ? 'Daily #' + number : mode === 'challenge' ? 'Challenge' + (number ? ' · Daily #' + number : '') : 'Free play';
   head.append(el('p', 'lab cr-eyebrow', 'Assemble the crew · ' + eyebrow), status);
   main.append(head);
   const failed = () => (status.textContent = 'Couldn’t load this game. Check your connection and try again.');
@@ -301,15 +454,13 @@ async function game(main, opts) {
   }
   if (!main.isConnected) return;
   const ref = opts.ref || data.wellKnown;
-  const kind = mode === 'daily' ? 'actor' : anchorKind(anchor.dept);
-  if (!kind || !anchor.films.length) {
-    status.textContent = !kind ? 'Pick a director or an actor to build a crew around.' : 'We couldn’t find enough of ' + anchor.name + '’s films to build a crew. Try someone else.';
-    const a = el('a', 'mc-link cr-again', 'Pick another anchor →');
-    a.href = '#/crew/play';
-    if (mode === 'play') head.append(a);
-    return;
-  }
+  const dailyBoard = mode === 'daily' || (mode === 'challenge' && !!opts.challenge.date);
+  const kind = dailyBoard ? 'actor' : anchorKind(anchor.dept);
   const collab = collaborators(anchor);
+  /* free play and challenges: the anchor has to be able to anchor a crew (the daily's always can) */
+  const cantPlay = (reason) => bounce(mode === 'challenge' ? BAD_LINK : reason, suggestAnchors({ collab, pool: anchorPool(data), skip: [anchor.id, dailyAnchor(featuredDateKey(), data.daily)?.id] }));
+  const pron = pronouns(anchor);
+  if (!kind || !anchor.films.length) return cantPlay(ineligibleReason({ films: anchor.films.length, dept: anchor.dept }, kind, anchor.name, pron));
   const slots = slotsFor(kind);
   const core = slots.filter((s) => s.core);
   const slotAt = (pos) => slots.find((x) => x.pos === pos);
@@ -321,6 +472,14 @@ async function game(main, opts) {
     return failed();
   }
   if (!main.isConnected) return;
+  if (!dailyBoard && !listed(data, anchor.id)) {
+    const c = { films: anchor.films.length, ...gateCounts(slots, collab, ranked) };
+    if (!playEligible(c, kind)) return cantPlay(ineligibleReason(c, kind, anchor.name, pron));
+  }
+  /* a challenge: the sender's crew has to be people who fit their squares on this anchor's films */
+  const ch = mode === 'challenge' ? opts.challenge : null;
+  const theirPicks = ch ? decodeCrew(ch.crew, slots) : null;
+  if (ch && (!theirPicks || !crewFits(slots, theirPicks, collab, anchor.id))) return bounce(BAD_LINK);
   markPlayed(date, anchor.id);
   const bench = benchmarkPicks(slots, ranked, collab);
   const topActors = ranked.Actor || [];
@@ -357,11 +516,6 @@ async function game(main, opts) {
   /* free play: the level chips, under the premise (the daily is always Standard) */
   const levels = el('div', 'cr-levels');
   const levelNote = el('p', 'cr-level-note');
-  const LEVEL_LINE = {
-    easy: 'Easy: the Known for posters from the start, unlimited hints at 1 point each, unlimited swaps.',
-    standard: 'Standard: 3 hints, 3 swaps. Same rules as the daily.',
-    expert: 'Expert: 1 hint, 1 swap, no Known for posters.',
-  };
   if (mode === 'play') {
     const seg = el('div', 'cr-seg cr-level-seg');
     seg.setAttribute('role', 'group');
@@ -387,7 +541,7 @@ async function game(main, opts) {
   head.append(strip);
 
   /* state: picks by board position, hints and swaps used; the daily game is saved as it goes */
-  const saveKey = mode === 'daily' ? STORE + date : null;
+  const saveKey = mode === 'daily' ? STORE + date : mode === 'challenge' ? opts.key : null; // a challenge never touches the daily's save
   let saved = saveKey ? store.get(saveKey) : null;
   if (saved && saved.anchorId !== anchor.id) saved = null;
   const picks = {};
@@ -494,6 +648,32 @@ async function game(main, opts) {
   bar.append(barCount, hintBtnM, swapsM, submit);
   play.append(anchorCell, boardCell, searchCell, crewCell, hintCell, bar);
   main.append(play);
+  /* a challenge: a short intro first (who scored what, the anchor and level), then the game; the sender's crew stays
+     hidden until Submit. A game already under way (or done) skips the intro. */
+  const them = ch ? ch.name || 'Your friend' : '';
+  const chLine = el('p', 'cr-ch-line');
+  const chSay = (done) => ch && (chLine.textContent = them + ' scored ' + ch.score + ' pts (' + ch.percent + '% of the strongest crew) at ' + level.name + '.' + (done ? '' : ' Their crew stays hidden until you submit.'));
+  if (ch) {
+    const line = chLine;
+    chSay(false);
+    head.insertBefore(line, status);
+    if (!saved) {
+      const intro = el('div', 'cr-intro');
+      const go = el('button', 'cr-submit cr-intro-go', 'Start');
+      go.type = 'button';
+      intro.append(el('h1', 'cr-title', them + ' scored ' + ch.score + ' pts.'), el('p', 'cr-lede', 'Build ' + first + '’s crew at ' + level.name + '.'), el('p', 'cr-intro-sub', 'Same anchor, same level, same scoring. ' + (them === 'Your friend' ? 'Their' : them + '’s') + ' crew stays hidden until you submit.'), go);
+      const hide = [title, lede, line, status, play];
+      hide.forEach((e) => (e.hidden = true));
+      head.insertBefore(intro, title);
+      go.onclick = () => {
+        intro.remove();
+        hide.forEach((e) => (e.hidden = false));
+        save();
+        renderBoard();
+        if (!matchMedia('(pointer: coarse)').matches) sb.input.focus();
+      };
+    }
+  }
 
   /* ---- squares ---- */
   let armed = null; // a filled square waiting for a second tap to remove (removing uses a swap)
@@ -943,6 +1123,7 @@ async function game(main, opts) {
     clearTimeout(armTimer);
     armed = null;
     play.classList.add('cr-done');
+    chSay(true);
     levels.querySelectorAll('.cr-seg-b').forEach((b) => b.setAttribute('aria-disabled', String(b.dataset.v !== level.id)));
     const show = (which, anim) => {
       const res = which === 'mine' ? mine : theirs;
@@ -962,7 +1143,7 @@ async function game(main, opts) {
     }));
     seg.hidden = false;
     const panel = el('div', 'cr-panel-res');
-    panel.append(scoreHero(mine, theirs, pct), breakdownBlock(mine), resultsCrew(mine), shareBlock(mine, pct));
+    panel.append(ch ? headToHeadBlock(mine, pct) : scoreHero(mine, theirs, pct), breakdownBlock(mine), resultsCrew(mine), shareBlock(mine, pct), challengeBlock(mine, pct));
     play.replaceChildren(anchorCell, boardCell, panel);
     show('mine', animate);
     if (animate && !reduced()) {
@@ -1006,6 +1187,52 @@ async function game(main, opts) {
     if (pct > 100) sec.classList.add('cr-beat');
     return sec;
   }
+  /* a challenge's results: both scores and percents, who won, and each square side by side (the sender's names and
+     points only: films together plus any deep cut, the same scoring as yours) */
+  function headToHeadBlock(mine, pct) {
+    const sec = el('div', 'cr-hero cr-h2h');
+    const sender = scoreCrew({ slots, picks: theirPicks, collab, topActors });
+    const h = headToHead(mine.total, ch.score);
+    const verdict = h.winner === 'tie' ? 'A tie at ' + plural(mine.total, 'point') + '.'
+      : h.winner === 'you' ? 'You win by ' + plural(h.by, 'point') + '.' : them + ' wins by ' + plural(h.by, 'point') + '.';
+    const scores = el('div', 'cr-h2h-sc');
+    [['You', mine.total, pct, h.winner === 'you'], [them, ch.score, ch.percent, h.winner === 'them']].forEach(([name, pts, p, won]) => {
+      const c = el('div', 'cr-h2h-side' + (won ? ' cr-won' : ''));
+      const big = el('p', 'cr-total');
+      big.append(el('span', 'cr-pts', String(pts)), el('span', 'cr-unit', ' pts'));
+      c.append(el('p', 'lab cr-h2h-who', name), big, el('p', 'cr-vs', p + '% of the strongest'));
+      scores.append(c);
+    });
+    const table = el('table', 'cr-h2h-t');
+    const cap = el('caption', 'lab cr-eyebrow', 'Square by square');
+    const thead = el('thead');
+    const hr = el('tr');
+    ['Square', 'You', them].forEach((t) => {
+      const th = el('th', '', t);
+      th.scope = 'col';
+      hr.append(th);
+    });
+    thead.append(hr);
+    const tbody = el('tbody');
+    const cell = (r) => {
+      const td = el('td');
+      if (!r || r.pid == null) return td.append(el('span', 'cr-h2h-none', '–')), td;
+      td.append(el('span', 'cr-h2h-n', who(r.pid).name), ' ', el('span', 'cr-h2h-p', '+' + r.points));
+      return td;
+    };
+    slots.forEach((sl) => {
+      const tr = el('tr');
+      const th = el('th', 'cr-h2h-sq', sl.label);
+      th.scope = 'row';
+      tr.append(th, cell(mine.slots.find((r) => r.pos === sl.pos)), cell(sender.slots.find((r) => r.pos === sl.pos)));
+      tbody.append(tr);
+    });
+    table.append(cap, thead, tbody);
+    sec.append(el('p', 'lab cr-eyebrow', 'Challenge · ' + (number ? 'Daily #' + number + ' · ' : '') + level.name), el('p', 'cr-h2h-win', verdict), scores, table,
+      el('p', 'cr-brow-note', 'Each square: films together with ' + first + ' (up to ' + WEIGHTS.baseCap + ') plus any deep cut. Totals also count crossovers, minus hints.'));
+    if (h.winner === 'you') sec.classList.add('cr-beat');
+    return sec;
+  }
   function breakdownBlock(res) {
     const sec = el('div', 'cr-break');
     sec.append(el('h2', 'lab cr-eyebrow', 'Breakdown'));
@@ -1032,7 +1259,7 @@ async function game(main, opts) {
   }
   function shareBlock(res, pct) {
     const sec = el('div', 'cr-share');
-    const text = shareText({ number: mode === 'daily' ? number : null, total: res.total, percent: pct, result: res, hints: hints.length, swaps: swapsUsed, level, url: mode === 'daily' ? SHARE_URL : SHARE_URL + '/play/' + anchor.id });
+    const text = shareText({ number: mode === 'daily' ? number : null, total: res.total, percent: pct, result: res, hints: hints.length, swaps: swapsUsed, level, url: mode === 'daily' ? SHARE_URL : SHARE_URL + playHash(anchor.id, level.id).slice('#/crew'.length) });
     const pre = el('pre', 'cr-share-t', text);
     const share = el('button', 'cr-submit', 'Share');
     share.type = 'button';
@@ -1064,7 +1291,7 @@ async function game(main, opts) {
     again.onclick = () => {
       const a = playAgainAnchor(kind === 'director' ? data.directors || [] : data.daily, { daily: dailyAnchor(date, data.daily)?.id, played: playedToday(date) });
       if (mode === 'play') store.set(LEVEL, level.id);
-      location.hash = a ? '#/crew/play/' + a.id : '#/crew/play';
+      location.hash = a ? playHash(a.id, level.id) : '#/crew/play';
     };
     const own = el('a', 'mc-link cr-own', 'pick your own anchor');
     own.href = '#/crew/play';
@@ -1073,6 +1300,56 @@ async function game(main, opts) {
     const sub = el('p', 'cr-share-sub');
     sub.append(mode === 'daily' ? 'Play again deals a random actor in free play; your daily result stays saved. Or ' : 'Play again deals another random ' + kind + ' at ' + level.name + '. Or ', own, '.');
     sec.append(el('h2', 'lab cr-eyebrow', 'Share'), pre, row, sub);
+    return sec;
+  }
+
+  /* Challenge a friend: a link with this anchor, level, score, percent and crew (and the date for a daily), sent
+     with a line of text; no picks or squares in the text. */
+  function challengeBlock(res, pct) {
+    const sec = el('div', 'cr-chal');
+    const fid = 'cr-chal-n-' + anchor.id;
+    const lab = el('label', 'lab cr-chal-l', 'Your first name (optional)');
+    lab.htmlFor = fid;
+    const input = el('input', 'cr-chal-in');
+    input.id = fid;
+    input.maxLength = NAME_MAX;
+    input.autocomplete = 'given-name';
+    input.value = sanitizeName(store.get(NAME) || '');
+    const btn = el('button', 'cr-submit', 'Challenge a friend');
+    btn.type = 'button';
+    const said = el('span', 'cr-copied');
+    said.setAttribute('aria-live', 'polite');
+    const out = el('p', 'cr-chal-link');
+    const day = mode === 'daily' ? date : ch?.date || null;
+    btn.onclick = async () => {
+      const name = sanitizeName(input.value);
+      input.value = name;
+      store.set(NAME, name);
+      const link = location.origin + location.pathname + '#/crew/challenge?' + challengeQuery({ a: anchor.id, l: level.id, s: res.total, p: pct, c: encodeCrew(slots, picks), n: name, d: day });
+      const text = challengeText({ name, total: res.total, anchorName: first, link });
+      out.textContent = text;
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+        try {
+          await navigator.share({ text });
+          return;
+        } catch (e) {
+          if (e && e.name === 'AbortError') return;
+        }
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        said.textContent = 'Link copied';
+      } catch {
+        const r = document.createRange();
+        r.selectNodeContents(out);
+        getSelection().removeAllRanges();
+        getSelection().addRange(r);
+        said.textContent = 'Select and copy the text above';
+      }
+    };
+    const field = el('div', 'cr-chal-row');
+    field.append(input, btn, said);
+    sec.append(el('h2', 'lab cr-eyebrow', 'Challenge a friend'), el('p', 'cr-share-sub cr-chal-sub', 'They get ' + first + ' at ' + level.name + ' and see your score; your crew stays hidden until they submit.'), lab, field, out);
     return sec;
   }
 

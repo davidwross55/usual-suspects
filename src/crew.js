@@ -516,3 +516,119 @@ export function shareText({ number, total, percent, result, hints = 0, swaps = 0
     url,
   ].join('\n');
 }
+
+/* ---------- free play: who can anchor a crew (round 3c) ---------- */
+/* The Popular chips on the free-play picker: Tier 1 actors from the daily list (ids from src/crewData.json; a test
+   checks each is there). */
+export const POPULAR = [31, 380, 287, 1204, 1245, 1532, 3, 1158, 1461, 2231, 72129, 1892];
+/* Well-known collaborators who hold a board square: co-stars (actors whose best board role is Actor) and directors,
+   from wellKnownRanked's lists. The build counts the daily gate the same way. */
+export function gateCounts(slots, collab, ranked) {
+  const n = (role) => (ranked[role] || []).filter((id) => bestRole(slots, collab, id) === role).length;
+  return { actors: n('Actor'), directors: n('Director') };
+}
+/* Free play's gate: the collaborator half of the daily gate (6+ well-known actors; an actor anchor also needs a
+   well-known director with 2+ films together). No Tier 1 and no minimum benchmark: those are for the daily. */
+export const PLAY_MIN_ACTORS = 6;
+export const playEligible = (c, kind) => c.films > 0 && c.actors >= PLAY_MIN_ACTORS && (kind !== 'actor' || c.directors >= 1);
+/* Why someone can't anchor, in plain words. pron: { obj: 'him' }. */
+export function ineligibleReason(c, kind, name, pron = { obj: 'them' }) {
+  if (!kind) return name + ' is known for ' + String(c.dept || 'other work').toLowerCase() + ', and a crew is built around an actor or a director.';
+  if (!c.films) return 'We found too few of ' + name + '’s films to build a crew.';
+  const who = kind === 'actor' ? 'co-stars' : 'actors';
+  if (c.actors < PLAY_MIN_ACTORS) return name + ' has ' + (c.actors ? 'only ' + c.actors : 'no') + ' well-known ' + who + ' with 2+ films together, and a crew needs ' + PLAY_MIN_ACTORS + '.';
+  return 'No well-known director has made 2+ films with ' + pron.obj + ', and a crew needs one.';
+}
+/*
+ * The closest eligible anchors to someone who can't anchor: the eligible people they made the most films with
+ * (collab), then the Popular list. pool: [{ id, name }] (the daily's actors and the directors). skip: ids to leave out.
+ */
+export function suggestAnchors({ collab = new Map(), pool, skip = [], n = 3 }) {
+  const no = new Set(skip);
+  const byId = new Map(pool.map((p) => [p.id, p]));
+  const close = pool.filter((p) => !no.has(p.id) && (collab.get(p.id)?.projects || 0) > 0)
+    .sort((a, b) => collab.get(b.id).projects - collab.get(a.id).projects || a.name.localeCompare(b.name));
+  const fill = POPULAR.map((id) => byId.get(id)).filter((p) => p && !no.has(p.id));
+  return [...new Map([...close, ...fill].map((p) => [p.id, p])).values()].slice(0, n);
+}
+
+/* ---------- Challenge a friend (round 3c) ---------- */
+/* The most a crew can score: every square at the cap plus a deep cut, every pair of picks at the crossover cap. */
+export const MAX_SCORE = (() => {
+  const squares = 8;
+  return squares * (WEIGHTS.baseCap + WEIGHTS.deepCut) + ((squares * (squares - 1)) / 2) * WEIGHTS.linkCap;
+})();
+export const MAX_PERCENT = 999;
+export const NAME_MAX = 12;
+/* A first name from a link or a field: tags dropped whole, then letters (any script), marks, spaces, apostrophes, hyphens and periods,
+   collapsed and trimmed, at most NAME_MAX characters. Anything else is dropped. */
+export function sanitizeName(raw) {
+  const s = String(raw ?? '').normalize('NFC').replace(/<[^>]*>/g, ' ').replace(/[^\p{L}\p{M} '’.-]/gu, '').replace(/\s+/g, ' ').trim();
+  return [...s].slice(0, NAME_MAX).join('').trim();
+}
+/* A crew in a link: one entry per square in fill order, base-36 person ids, empty for an empty square, joined by
+   "." ("1ab..2c" = squares 1 and 3 filled). Trailing empties are dropped. */
+export function encodeCrew(slots, picks) {
+  const parts = slots.map((s) => (picks[s.pos] != null ? Number(picks[s.pos]).toString(36) : ''));
+  while (parts.length && !parts[parts.length - 1]) parts.pop();
+  return parts.join('.');
+}
+/* Back to { pos: pid } for every square, or null when the string is malformed (too many squares, not base 36,
+   the same person twice). Whether each person really fits their square is checked against the anchor's films
+   (crewFits). */
+export function decodeCrew(str, slots) {
+  if (str == null || str === '') return Object.fromEntries(slots.map((s) => [s.pos, null]));
+  const parts = String(str).split('.');
+  if (parts.length > slots.length || parts.some((p) => p && !/^[0-9a-z]{1,8}$/.test(p))) return null;
+  const ids = parts.map((p) => (p ? parseInt(p, 36) : null));
+  const real = ids.filter((x) => x != null);
+  if (new Set(real).size !== real.length) return null;
+  return Object.fromEntries(slots.map((s, i) => [s.pos, ids[i] ?? null]));
+}
+/* Every pick worked with the anchor in a role its square takes (the anchor never). */
+export const crewFits = (slots, picks, collab, anchorId) =>
+  slots.every((s) => picks[s.pos] == null || (picks[s.pos] !== anchorId && s.accepts.some((r) => collab.get(picks[s.pos])?.roles?.get(r) > 0)));
+/* The link's query (no hash part): a anchor, l level, s score, p percent, c crew, n name, d the daily's date key. */
+export function challengeQuery({ a, l, s, p, c = '', n = '', d = null }) {
+  const q = new URLSearchParams();
+  q.set('a', String(a));
+  q.set('l', l);
+  q.set('s', String(s));
+  q.set('p', String(p));
+  if (c) q.set('c', c);
+  const name = sanitizeName(n);
+  if (name) q.set('n', name);
+  if (d) q.set('d', d);
+  return q.toString();
+}
+const intIn = (v, lo, hi) => (/^\d{1,4}$/.test(v ?? '') && +v >= lo && +v <= hi ? +v : null);
+const validKey = (k) => /^\d{4}-\d{2}-\d{2}$/.test(k || '') && new Date(k + 'T00:00:00Z').toISOString().slice(0, 10) === k;
+/*
+ * Check a challenge link's parameters. today: the New York date key. Returns { ok: true, anchorId, level, score,
+ * percent, crew (the raw c string), name, date } or { ok: false, why }. What can only be checked with data (the
+ * anchor can anchor a crew, the date's anchor, the crew fits) is checked by the page.
+ */
+export function parseChallenge(query, today) {
+  const q = query instanceof URLSearchParams ? query : new URLSearchParams(query || '');
+  const bad = (why) => ({ ok: false, why });
+  const anchorId = intIn(q.get('a'), 1, 99999999);
+  if (anchorId == null) return bad('anchor');
+  const level = q.get('l');
+  if (!Object.hasOwn(LEVELS, level)) return bad('level');
+  const score = intIn(q.get('s'), 0, MAX_SCORE);
+  if (score == null) return bad('score');
+  const percent = intIn(q.get('p'), 0, MAX_PERCENT);
+  if (percent == null) return bad('percent');
+  const date = q.get('d');
+  if (date != null) {
+    if (!validKey(date) || date < CREW_EPOCH || date > today) return bad('date');
+    if (level !== 'standard') return bad('level');
+  }
+  const crew = q.get('c') ?? '';
+  if (crew && !/^[0-9a-z.]{1,80}$/.test(crew)) return bad('crew');
+  return { ok: true, anchorId, level, score, percent, crew, name: sanitizeName(q.get('n')), date: date || null };
+}
+/* The share text for a challenge: no picks, no squares. */
+export const challengeText = ({ name, total, anchorName, link }) => (sanitizeName(name) || 'I') + ' scored ' + total + ' pts as ' + anchorName + '’s crew. Beat it? ' + link;
+/* Who won: { winner: 'you' | 'them' | 'tie', by } */
+export const headToHead = (you, them) => ({ winner: you > them ? 'you' : you < them ? 'them' : 'tie', by: Math.abs(you - them) });

@@ -56,9 +56,10 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
    * of the cast) and 'Score' (credited as "Original Music Composer" or "Composer", not just "Music"), which the
    * benchmark uses.
    */
-  async function anchorIndex(pid, onProgress = () => {}) {
+  async function anchorIndex(pid, onProgress = () => {}, top = Infinity) {
     const [p, mc, mine] = await Promise.all([person(pid), credits(pid), personFilms(pid)]);
-    const list = [...mine.values()];
+    /* top: only the most-voted films (the free-play picker's suggestions for someone who isn't an actor or director) */
+    const list = [...mine.values()].sort((a, b) => b.votes - a.votes).slice(0, top);
     const films = [];
     const names = new Map([[p.id, p.name]]);
     const photos = new Map([[p.id, p.profile_path || null]]);

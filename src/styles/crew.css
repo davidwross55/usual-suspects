@@ -208,6 +208,48 @@ button.cr-filled:hover .cr-rm, button.cr-filled:focus-visible .cr-rm { border-co
 .cr-level-note { max-width: 720px; margin: 0 0 10px; color: var(--muted); font: 13px/1.45 var(--mono); }
 .cr-deals { display: flex; flex-wrap: wrap; gap: 10px; }
 
+/* ---------- free play picker (round 3c) ---------- */
+.cr-pick .cr-levels { margin: 0; }
+.cr-pick .cr-level-note { margin: -12px 0 0; }
+.cr-notice:empty { display: none; }
+.cr-notice { align-self: stretch; padding-left: 12px; border-left: 2px solid var(--film); }
+.cr-notice-t { margin: 0 0 12px; color: var(--text); font: 16px/1.45 var(--sans); }
+.cr-notice .cr-chips { margin: 0; }
+.cr-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cr-chips-l { margin-right: 4px; color: var(--muted); }
+.cr-chip-a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--chip-off); color: var(--text); font: 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; text-decoration: none; white-space: nowrap; }
+.cr-chip-a:hover, .cr-chip-a:focus-visible { border-color: var(--film); }
+.cr-random.cr-submit { min-height: 44px; }
+
+/* ---------- a challenge: the intro line, the head-to-head ---------- */
+.cr-intro .cr-lede { margin-bottom: 8px; }
+.cr-intro-sub { max-width: 640px; margin: 0 0 20px; color: var(--muted); font: 15px/1.45 var(--sans); }
+.cr-ch-line { max-width: 760px; margin: 0 0 10px; color: var(--muted); font: 13px/1.45 var(--mono); }
+.cr-h2h-win { margin: 0 0 16px; font: 600 28px/1.15 var(--sans); letter-spacing: -.02em; }
+.cr-h2h-sc { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.cr-h2h-side { min-width: 0; padding: 16px 16px 16px 0; }
+.cr-h2h-side + .cr-h2h-side { padding-left: 16px; border-left: 1px solid var(--line); }
+.cr-h2h-side .cr-total { font-size: 52px; }
+.cr-h2h-side .cr-vs { font-size: 14px; }
+.cr-h2h-who { margin: 0 0 8px; color: var(--muted); overflow-wrap: anywhere; }
+.cr-won .cr-h2h-who { color: var(--text); }
+.cr-won .cr-pts { box-shadow: inset 0 -3px 0 var(--film); }
+.cr-h2h-t { width: 100%; margin: 20px 0 8px; border-collapse: collapse; table-layout: fixed; font: 13px/1.35 var(--sans); }
+.cr-h2h-t caption { text-align: left; }
+.cr-h2h-t th, .cr-h2h-t td { padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.cr-h2h-t thead th { color: var(--muted); font: 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.cr-h2h-t th:first-child { width: 30%; }
+.cr-h2h-sq { color: var(--muted); font: 12px/1.35 var(--mono) !important; }
+.cr-h2h-p { color: var(--film); font: 12px/1 var(--mono); white-space: nowrap; }
+.cr-h2h-none { color: var(--dim); }
+.cr-chal .cr-chal-sub { margin: 0 0 18px; }
+.cr-chal-l { display: block; margin-bottom: 8px; color: var(--muted); }
+.cr-chal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.cr-chal-in { width: 180px; min-height: 48px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 0; background: none; color: var(--text); font: 16px/1 var(--sans); }
+.cr-chal-in:focus-visible { outline: 2px solid var(--film); outline-offset: -1px; }
+.cr-chal-link:empty { display: none; }
+.cr-chal-link { max-width: 440px; margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--line); color: var(--muted); font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+
 /* ---------- buttons, progress ---------- */
 .cr-count { margin: 0; color: var(--muted); font: 12px/1.4 var(--mono); }
 .cr-crew-head .cr-count { display: none; } /* desktop: the bar has it */
@@ -306,3 +348,4 @@ button.cr-filled:hover .cr-rm, button.cr-filled:focus-visible .cr-rm { border-co
 }
 /* a results tile with a Deep cut chip: the chip takes the role label's place */
 .cr-meta:has(.cr-chip) .cr-role { display: none; }
+.crew [hidden] { display: none !important; }

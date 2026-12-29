@@ -1017,7 +1017,7 @@ function route() {
   closeAllMenus();
   const m = location.hash.match(/^#\/p\/([^?]+)(?:\?(.*))?$/);
   const q = location.hash.match(/^#?\/?\?(.*)$/);
-  const crew = location.hash.match(/^#\/crew(?:\/play(?:\/(\d+))?)?\/?$/);
+  const crew = location.hash.match(/^#\/crew(?:\/(play|challenge))?(?:\/(\d+))?\/?(?:\?(.*))?$/);
   /* Back/forward between Top connections choices: the homepage stays; only the selects and rows change. */
   if (!m && !crew && homeSync) return homeSync(new URLSearchParams(q ? q[1] : ''));
   homeSync = null;
@@ -1027,7 +1027,7 @@ function route() {
   if (crew) {
     state.token++;
     window.scrollTo(0, 0);
-    crewPage({ shell, footer, logoCell, appName: APP_NAME }, /\/play/.test(location.hash) ? 'play' : 'daily', crew[1] || null);
+    crewPage({ shell, footer, logoCell, appName: APP_NAME }, crew[1] || 'daily', crew[2] || null, new URLSearchParams(crew[3] || ''));
   } else if (m) {
     state.order = new URLSearchParams(m[2] || '').get('order') === 'pop' ? 'pop' : 'chrono';
     profilePage(decodeURIComponent(m[1]));

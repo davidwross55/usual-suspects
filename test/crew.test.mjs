@@ -7,6 +7,8 @@ import {
   benchmarkPicks, percentOf, nextHint, foundHints, sharedFilms, knownForVotes, wellKnownScore, isWellKnown, quantiles,
   below, dailyAnchor, dailyEligible, playAgainAnchor, crewNumber, shareText, resultMeta, CREW_EPOCH, DAILY_MIN_BENCH,
   SHARE_URL, LEVELS, levelOf, hintPoints, knownFor, initials, TIER1, isTier1, RANK_PER_COLLECTION,
+  POPULAR, gateCounts, playEligible, ineligibleReason, suggestAnchors, MAX_SCORE, sanitizeName, encodeCrew, decodeCrew,
+  crewFits, challengeQuery, parseChallenge, challengeText, headToHead,
 } from '../src/crew.js';
 import { crewData, flexCandidates } from '../src/crewData.js';
 
@@ -384,5 +386,93 @@ for (let k = 0; k < 50; k++) {
 assert.equal(playAgainAnchor(pool, { daily: 2, played: [1, 3, 4] }), null, 'none left');
 assert.equal(playAgainAnchor(pool, { daily: 1 }, () => 0).id, 2);
 assert.equal(playAgainAnchor(pool, { daily: 1 }, () => 0.99).id, 4);
+
+/* ---------- round 3c: free play's gate and picker ---------- */
+{
+  const dailyIds = new Set(data.daily.map((d) => d.id));
+  assert.equal(POPULAR.length, 12, 'twelve Popular chips');
+  POPULAR.forEach((id) => assert.ok(dailyIds.has(id), 'Popular ' + id + ' is a daily-list (Tier 1, eligible) actor'));
+  assert.equal(new Set(POPULAR).size, POPULAR.length);
+  /* the gate counts board-role collaborators from the ranked lists */
+  const aSlots = slotsFor('actor');
+  const g = gateCounts(slots, collab, { Actor: [10, 11, 12, 13, 14, 15], Director: [] });
+  assert.equal(g.actors, 6);
+  assert.ok(playEligible({ films: 9, actors: 6, directors: 0 }, 'director'), 'a director needs no director');
+  assert.ok(!playEligible({ films: 9, actors: 6, directors: 0 }, 'actor'), 'an actor needs a well-known director');
+  assert.ok(playEligible({ films: 9, actors: 7, directors: 1 }, 'actor'));
+  assert.ok(!playEligible({ films: 9, actors: 5, directors: 3 }, 'actor'), 'six actors');
+  assert.ok(aSlots.length === 8);
+  const him = { obj: 'him' };
+  assert.equal(ineligibleReason({ films: 30, actors: 8, directors: 0 }, 'actor', 'Will Ferrell', him), 'No well-known director has made 2+ films with him, and a crew needs one.');
+  assert.match(ineligibleReason({ films: 30, actors: 3 }, 'actor', 'X', him), /only 3 well-known co-stars/);
+  assert.match(ineligibleReason({ films: 30, actors: 0 }, 'director', 'X', him), /no well-known actors/);
+  assert.match(ineligibleReason({ dept: 'Sound' }, null, 'Hans Zimmer'), /known for sound, and a crew is built around an actor or a director/);
+  /* suggestions: eligible people they worked with most, then Popular; never the skipped */
+  const spool = [{ id: 10, name: 'Ten' }, { id: 11, name: 'Eleven' }, { id: 12, name: 'Twelve' }, ...data.daily];
+  assert.deepEqual(suggestAnchors({ collab, pool: spool, skip: [11] }).map((p) => p.id), [10, 12, 13].filter((id) => spool.some((p) => p.id === id)).concat(POPULAR).slice(0, 3));
+  const none = suggestAnchors({ pool: data.daily, skip: [POPULAR[0]] });
+  assert.deepEqual(none.map((p) => p.id), POPULAR.slice(1, 4), 'no collaborators: Popular, in order');
+}
+
+/* ---------- round 3c: challenge links ---------- */
+{
+  const today = '2026-12-29';
+  assert.equal(MAX_SCORE, 8 * 12 + 28 * 3);
+  assert.equal(sanitizeName('  Ana  '), 'Ana');
+  assert.equal(sanitizeName('<script>alert(1)</script>'), 'alert', 'tags dropped whole');
+  assert.equal(sanitizeName('<b>Hi</b>'), 'Hi');
+  assert.equal(sanitizeName('Jean-Luc Picard the Third'), 'Jean-Luc Pic');
+  assert.equal(sanitizeName('Zoë 😀'), 'Zoë');
+  assert.equal(sanitizeName('O’Brien'), 'O’Brien');
+  assert.equal(sanitizeName(null), '');
+  assert.equal([...sanitizeName('ááááááááááááááá')].length, 12);
+  /* the crew round trip, squares in fill order */
+  const picks = { 1: 10, 5: 11, 7: 12, 3: 13, 0: 14 };
+  const code = encodeCrew(slots, picks);
+  assert.equal(code, ['a', 'b', 'c', 'd', 'e'].join('.'), '10..14 in base 36, fill order top, right, bottom, left, top-left');
+  const back = decodeCrew(code, slots);
+  slots.forEach((s) => assert.equal(back[s.pos], picks[s.pos] ?? null));
+  assert.equal(encodeCrew(slots, { 1: 10, 3: 13 }), 'a...d');
+  assert.equal(decodeCrew('a.a', slots), null, 'the same person twice');
+  assert.equal(decodeCrew('A', slots), null, 'not base 36');
+  assert.equal(decodeCrew('1.2.3.4.5.6.7.8.9', slots), null, 'more squares than the board');
+  assert.ok(Object.values(decodeCrew('', slots)).every((v) => v === null), 'an empty crew');
+  assert.ok(crewFits(slots, back, collab, 1));
+  assert.ok(!crewFits(slots, { ...back, 1: 30 }, collab, 1), 'a composer in an actor square');
+  assert.ok(!crewFits(slots, { ...back, 1: 999 }, collab, 1), 'someone who never worked with the anchor');
+  assert.ok(!crewFits(slots, { ...back, 1: 1 }, collab, 1), 'the anchor');
+  /* the link round trip */
+  const q = challengeQuery({ a: 1231, l: 'standard', s: 57, p: 86, c: code, n: ' Ana ', d: '2026-12-28' });
+  assert.equal(q, 'a=1231&l=standard&s=57&p=86&c=a.b.c.d.e&n=Ana&d=2026-12-28');
+  assert.deepEqual(parseChallenge(q, today), { ok: true, anchorId: 1231, level: 'standard', score: 57, percent: 86, crew: code, name: 'Ana', date: '2026-12-28' });
+  const free = parseChallenge('a=380&l=expert&s=40&p=55', today);
+  assert.equal(free.ok && free.level, 'expert');
+  assert.equal(free.name, '');
+  assert.equal(free.date, null);
+  /* tampered links fail, each for its reason */
+  const why = (str) => parseChallenge(str, today).why;
+  assert.equal(why(''), 'anchor');
+  assert.equal(why('a=abc&l=standard&s=1&p=1'), 'anchor');
+  assert.equal(why('a=-5&l=standard&s=1&p=1'), 'anchor');
+  assert.equal(why('a=380&l=insane&s=1&p=1'), 'level');
+  assert.equal(why('a=380&l=__proto__&s=1&p=1'), 'level');
+  assert.equal(why('a=380&l=easy&s=9999&p=1'), 'score');
+  assert.equal(why('a=380&l=easy&s=' + (MAX_SCORE + 1) + '&p=1'), 'score');
+  assert.equal(why('a=380&l=easy&s=1.5&p=1'), 'score');
+  assert.equal(why('a=380&l=easy&s=50&p='), 'percent');
+  assert.equal(why('a=380&l=easy&s=50&p=1e3'), 'percent');
+  assert.equal(why('a=380&l=standard&s=50&p=80&d=2027-01-05'), 'date', 'a future daily');
+  assert.equal(why('a=380&l=standard&s=50&p=80&d=2026-02-30'), 'date', 'not a date');
+  assert.equal(why('a=380&l=standard&s=50&p=80&d=2026-12-01'), 'date', 'before Crew #1');
+  assert.equal(why('a=380&l=expert&s=50&p=80&d=2026-12-28'), 'level', 'the daily is Standard');
+  assert.equal(why('a=380&l=easy&s=50&p=80&c=<b>'), 'crew');
+  assert.equal(parseChallenge('a=380&l=easy&s=50&p=80&n=' + encodeURIComponent('<img src=x onerror=alert(1)>Bob'), today).name, 'Bob');
+  /* text: no picks, no squares */
+  assert.equal(challengeText({ name: 'Ana', total: 57, anchorName: 'Julianne Moore', link: 'L' }), 'Ana scored 57 pts as Julianne Moore’s crew. Beat it? L');
+  assert.equal(challengeText({ name: '', total: 5, anchorName: 'X', link: 'L' }), 'I scored 5 pts as X’s crew. Beat it? L');
+  assert.deepEqual(headToHead(50, 44), { winner: 'you', by: 6 });
+  assert.deepEqual(headToHead(44, 50), { winner: 'them', by: 6 });
+  assert.deepEqual(headToHead(7, 7), { winner: 'tie', by: 0 });
+}
 
 console.log('crew tests passed');
