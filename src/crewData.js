@@ -47,7 +47,7 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
   /*
    * The anchor's counted films with everyone's roles on them:
    * { id, name, photo, dept, gender, from, to,
-   *   films: [{ id, title, year, poster, votes, people: Map(pid -> Set of roles) }],
+   *   films: [{ id, title, year, poster, votes, collection (TMDB collection id or null), people: Map(pid -> Set of roles) }],
    *   allFilmIds: Set (every film with any credit, any votes: "the anchor was part of it"),
    *   names, photos, pops (TMDB popularity from the credits), jobs: Map(pid -> Map(job -> films)) (every credit on
    *   the counted films, counted or not: says "works on X's films as an editor") }.
@@ -106,7 +106,7 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
         const m = jobs.get(id);
         set.forEach((j) => m.set(j, (m.get(j) || 0) + 1));
       });
-      films.push({ ...f, people });
+      films.push({ ...f, collection: d.belongs_to_collection?.id || null, people });
     });
     films.sort((a, b) => a.date.localeCompare(b.date));
     const years = films.map((f) => f.year);
@@ -149,7 +149,8 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
    * The anchor's well-known collaborators per role, best first (the benchmark, deep cuts and hint targets):
    * candidates() in rank order, each scored with wellKnownScore against ref (crewData.json's wellKnown), checked in
    * order until `need[role]` pass (and no one left ties the last of them) or MAX_CHECK candidates have been read.
-   * Order: films together in the role, then the well-known score (a tie goes to the more recognizable person). Returns { [role]: [pid, …] } and the
+   * Order: films together in the role (at most RANK_PER_COLLECTION per collection), then the well-known score (a tie
+   * goes to the more recognizable person). Returns { [role]: [pid, …] } and the
    * scores (Map pid -> score) for reporting.
    */
   async function wellKnownRanked(anchor, collab, ref, need) {

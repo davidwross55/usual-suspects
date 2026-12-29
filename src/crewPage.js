@@ -17,9 +17,9 @@ import { search } from './data.js';
 import { featuredDateKey } from './rotation.js';
 import { crewData } from './crewData.js';
 import {
-  WEIGHTS, anchorKind, slotsFor, collaborators, placePick, placedRole, pickMessage, removePick, swapsLeft, livePoints,
-  scoreCrew, liveTotal, breakdown, connectorsFor, benchmarkPicks, percentOf, dailyAnchor, crewNumber, shareText,
-  nextHint, sharedFilms, foundHints, resultMeta, playAgainAnchor, SHARE_URL,
+  WEIGHTS, LEVELS, levelOf, anchorKind, slotsFor, collaborators, placePick, placedRole, pickMessage, removePick,
+  swapsLeft, livePoints, scoreCrew, liveTotal, breakdown, connectorsFor, benchmarkPicks, benchNeed, percentOf, dailyAnchor,
+  crewNumber, shareText, nextHint, hintPoints, sharedFilms, foundHints, knownFor, resultMeta, playAgainAnchor, SHARE_URL,
 } from './crew.js';
 
 const el = (tag, cls, txt) => {
@@ -33,6 +33,7 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const D = crewData(api);
 const STORE = 'us-crew-';
 const PLAYED = 'us-crew-played-';
+const LEVEL = 'us-crew-level'; // the last level chosen in free play
 let dataFile = null;
 const loadData = () => (dataFile ||= import('./crewData.json').then((m) => m.default));
 const store = {
@@ -55,6 +56,8 @@ const markPlayed = (date, id) => {
   const list = playedToday(date);
   if (!list.includes(id)) store.set(PLAYED + date, [...list, id]);
 };
+/* what a collaborator did on a film, for the film hint: "directed Taxi Driver" */
+const HINT_VERB = { Actor: 'was in', Director: 'directed', Composer: 'scored', Cinematographer: 'shot', Editor: 'edited', Writer: 'wrote', Producer: 'produced' };
 const ROLE_NOUN = { Actor: 'actor', Director: 'director', Composer: 'composer', Cinematographer: 'cinematographer', Editor: 'editor', Writer: 'writer', Producer: 'producer' };
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 const capital = (w) => w.charAt(0).toUpperCase() + w.slice(1);
@@ -111,7 +114,7 @@ export function crewPage(chrome, mode, anchorId = null) {
   }
   if (mode === 'daily') return daily(main);
   if (anchorId == null) return chooseAnchor(main);
-  return game(main, { anchorId: +anchorId, mode: 'play', date: featuredDateKey() });
+  return game(main, { anchorId: +anchorId, mode: 'play', date: featuredDateKey(), level: store.get(LEVEL) || 'standard' });
 }
 
 async function daily(main) {
@@ -127,10 +130,10 @@ async function daily(main) {
   }
   const a = dailyAnchor(date, data.daily);
   status.remove();
-  game(main, { anchorId: a.id, mode: 'daily', date, number: crewNumber(date), ref: data.wellKnown });
+  game(main, { anchorId: a.id, mode: 'daily', date, number: crewNumber(date), ref: data.wellKnown, level: 'standard' });
 }
 
-/* Free play without an anchor: search for a director or an actor, or deal a random director. */
+/* Free play without an anchor: search for a director or an actor, or deal a random actor or director. */
 function chooseAnchor(main) {
   const head = el('section', 'band cr-head');
   head.append(el('p', 'lab cr-eyebrow', 'Assemble the crew · Free play'), el('h1', 'cr-title', 'Pick an anchor'), el('p', 'cr-lede', 'Any director or actor. You’ll build the crew around them.'));
@@ -139,17 +142,22 @@ function chooseAnchor(main) {
     if (!anchorKind(r.dept)) return sb.say('Pick a director or an actor. ' + r.name + ' is known for ' + String(r.dept || 'other work').toLowerCase() + '.', 'error');
     location.hash = '#/crew/play/' + r.id;
   });
-  const random = el('button', 'cr-ghost cr-random', 'Deal me a random director');
-  random.type = 'button';
-  random.onclick = async () => {
-    const date = featuredDateKey();
-    const data = await loadData().catch(() => null);
-    if (!data) return sb.say('Couldn’t load the director list. Try again in a moment.', 'error');
-    const a = playAgainAnchor(data.daily, { daily: dailyAnchor(date, data.daily).id, played: playedToday(date) });
-    if (a) location.hash = '#/crew/play/' + a.id;
-    else sb.say('You’ve played every director today. Search for anyone instead.');
+  const deal = (kind) => {
+    const b = el('button', 'cr-ghost cr-random', 'Deal me a random ' + kind);
+    b.type = 'button';
+    b.onclick = async () => {
+      const date = featuredDateKey();
+      const data = await loadData().catch(() => null);
+      if (!data) return sb.say('Couldn’t load the list. Try again in a moment.', 'error');
+      const a = playAgainAnchor(kind === 'actor' ? data.daily : data.directors, { daily: dailyAnchor(date, data.daily).id, played: playedToday(date) });
+      if (a) location.hash = '#/crew/play/' + a.id;
+      else sb.say('You’ve played every ' + kind + ' on our list today. Search for anyone instead.');
+    };
+    return b;
   };
-  box.append(sb.root, random);
+  const deals = el('div', 'cr-deals');
+  deals.append(deal('actor'), deal('director'));
+  box.append(sb.root, deals);
   main.append(head, box);
   sb.input.focus();
 }
@@ -273,6 +281,7 @@ function searchBox(placeholder, onPick, meta = (r) => [r.dept, (r.known || []).j
 /* ---------- one game ---------- */
 async function game(main, opts) {
   const { anchorId, mode, date, number } = opts;
+  let level = levelOf(mode === 'daily' ? 'standard' : opts.level);
   const head = el('section', 'band cr-head');
   const status = el('p', 'cr-sub', 'Loading…');
   const eyebrow = mode === 'daily' ? 'Daily #' + number : 'Free play';
@@ -292,7 +301,7 @@ async function game(main, opts) {
   }
   if (!main.isConnected) return;
   const ref = opts.ref || data.wellKnown;
-  const kind = mode === 'daily' ? 'director' : anchorKind(anchor.dept);
+  const kind = mode === 'daily' ? 'actor' : anchorKind(anchor.dept);
   if (!kind || !anchor.films.length) {
     status.textContent = !kind ? 'Pick a director or an actor to build a crew around.' : 'We couldn’t find enough of ' + anchor.name + '’s films to build a crew. Try someone else.';
     const a = el('a', 'mc-link cr-again', 'Pick another anchor →');
@@ -307,17 +316,20 @@ async function game(main, opts) {
   status.textContent = 'Finding their closest collaborators…';
   let ranked;
   try {
-    const need = {};
-    slots.forEach((s) => (need[s.group] = (need[s.group] || 0) + 1));
-    ({ ranked } = await D.wellKnownRanked(anchor, collab, ref, need));
+    ({ ranked } = await D.wellKnownRanked(anchor, collab, ref, benchNeed(slots)));
   } catch {
     return failed();
   }
   if (!main.isConnected) return;
   markPlayed(date, anchor.id);
-  const bench = benchmarkPicks(slots, ranked);
+  const bench = benchmarkPicks(slots, ranked, collab);
   const topActors = ranked.Actor || [];
-  const hintTargets = slots.filter((s) => s.group === 'Actor').map((s) => bench[s.pos]).filter((x) => x != null);
+  /* hint targets: the benchmark crew, closest first (films together, a franchise counted at most twice), each with
+     the role they hold in their square */
+  const hintTargets = slots.filter((s) => bench[s.pos] != null)
+    .map((s, i) => ({ pid: bench[s.pos], role: placedRole(s, collab, bench[s.pos]), i, n: collab.get(bench[s.pos])?.rank?.get('*') || 0 }))
+    .sort((a, b) => b.n - a.n || a.i - b.i)
+    .map(({ pid, role }) => ({ pid, role }));
   const people = new Map(); // pid -> { name, photo }
   const who = (pid) => people.get(pid) || { name: anchor.names.get(pid) || '', photo: anchor.photos.get(pid) || null };
   const first = anchor.name;
@@ -327,17 +339,51 @@ async function game(main, opts) {
   const title = el('h1', 'cr-title', 'Build ' + first + '’s crew');
   const obj = anchor.gender === 2 ? 'him' : anchor.gender === 1 ? 'her' : first;
   const poss = anchor.gender === 2 ? 'his' : anchor.gender === 1 ? 'her' : first + '’s';
-  const lede = el('p', 'cr-lede', 'Pick the people ' + first + ' keeps coming back to. The more films they’ve made with ' + obj + ', the more points you score.');
-  status.textContent = (kind === 'director'
+  const subj = anchor.gender === 2 ? 'he' : anchor.gender === 1 ? 'she' : first;
+  const lede = el('p', 'cr-lede', 'Pick the people ' + subj + ' keeps working with. The more films they’ve made together, the more points you score.');
+  const swapRule = () => (level.swaps === Infinity ? 'Placing is free, and so is removing someone on Easy.'
+    : 'Placing is free; removing someone uses ' + (level.swaps === 1 ? 'your one swap.' : 'one of your ' + level.swaps + ' swaps.'));
+  const rules = () => (kind === 'director'
     ? 'Fill the four actor squares to submit. Two extra actors and two Flex crew squares (a composer, cinematographer, editor, writer or producer) are optional and score more.'
-    : 'Fill the four co-star squares to submit. Two extra co-stars, a director and a Flex crew square are optional and score more.')
-    + ' Search for anyone and we’ll place them. Placing is free; removing someone uses one of your ' + WEIGHTS.swaps + ' swaps. One submission.';
+    : 'Fill the four co-star squares to submit. Two extra co-stars, a director and a Flex crew square (a composer, cinematographer, editor, writer or producer) are optional and score more.')
+    + ' Search for anyone and we’ll place them. ' + swapRule() + ' One submission.';
+  status.textContent = rules();
   const strip = el('div', 'cr-strip');
   const stripT = el('div', 'cr-strip-t');
   stripT.append(el('span', 'lab cr-strip-l', (kind === 'director' ? 'Director' : 'Actor') + ' · ' + eyebrow), el('span', 'cr-strip-n', first));
   strip.append(face(first, anchor.photo, 'cr-strip-f', 'w185'), stripT);
   head.insertBefore(title, status);
   head.insertBefore(lede, status);
+  /* free play: the level chips, under the premise (the daily is always Standard) */
+  const levels = el('div', 'cr-levels');
+  const levelNote = el('p', 'cr-level-note');
+  const LEVEL_LINE = {
+    easy: 'Easy: the Known for posters from the start, unlimited hints at 1 point each, unlimited swaps.',
+    standard: 'Standard: 3 hints, 3 swaps. Same rules as the daily.',
+    expert: 'Expert: 1 hint, 1 swap, no Known for posters.',
+  };
+  if (mode === 'play') {
+    const seg = el('div', 'cr-seg cr-level-seg');
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', 'Level');
+    Object.values(LEVELS).forEach((L) => {
+      const b = el('button', 'cr-seg-b', L.name);
+      b.type = 'button';
+      b.dataset.v = L.id;
+      b.onclick = () => {
+        if (b.getAttribute('aria-disabled') === 'true' || level.id === L.id) return;
+        level = L;
+        store.set(LEVEL, L.id);
+        status.textContent = rules();
+        renderLevels();
+        renderBoard();
+      };
+      seg.append(b);
+    });
+    levels.append(el('span', 'lab cr-level-l', 'Level'), seg);
+    head.insertBefore(levels, status);
+    head.insertBefore(levelNote, status);
+  }
   head.append(strip);
 
   /* state: picks by board position, hints and swaps used; the daily game is saved as it goes */
@@ -346,7 +392,7 @@ async function game(main, opts) {
   if (saved && saved.anchorId !== anchor.id) saved = null;
   const picks = {};
   if (saved) Object.entries(saved.picks || {}).forEach(([pos, pid]) => pid != null && slotAt(+pos) && (picks[pos] = pid));
-  const hints = saved && Array.isArray(saved.hints) ? saved.hints : [];
+  const hints = saved && Array.isArray(saved.hints) ? saved.hints.filter((h) => h && h.type) : [];
   let swapsUsed = saved ? saved.swapsUsed || 0 : 0;
   if (saved) Object.entries(saved.people || {}).forEach(([k, v]) => people.set(+k, v));
   const save = (done = false) => {
@@ -376,7 +422,7 @@ async function game(main, opts) {
     renderLive();
   }
   const fullPicks = (p) => Object.fromEntries(slots.map((s) => [s.pos, p[s.pos] ?? null]));
-  const liveRes = () => scoreCrew({ slots, picks: fullPicks(picks), collab, hints: hints.length, shared });
+  const liveRes = () => scoreCrew({ slots, picks: fullPicks(picks), collab, hintPoints: hintPoints(hints), shared });
 
   /* ---- the play area ---- */
   const play = el('section', 'band cr-play');
@@ -433,9 +479,10 @@ async function game(main, opts) {
   const hintCtl = el('div', 'cr-hint-ctl');
   hintCtl.append(swapsEl, hintBtn);
   hintHead.append(el('h2', 'lab cr-hint-lab', 'Hints'), hintCtl);
-  const hintNote = el('p', 'cr-hint-note', 'A hint shows a film one of ' + first + '’s closest collaborators was in, never their name. Each costs ' + WEIGHTS.hintCost + ' points.');
+  const hintNote = el('p', 'cr-hint-note');
+  const knownEl = el('div', 'cr-known');
   const hintList = el('div', 'cr-hint-list');
-  hintCell.append(hintHead, hintNote, hintList);
+  hintCell.append(hintHead, hintNote, knownEl, hintList);
 
   const bar = el('div', 'cr-bar');
   const barCount = el('p', 'cr-count cr-bar-count');
@@ -486,16 +533,16 @@ async function game(main, opts) {
       const pts = livePoints(collab, pid);
       const films = (collab.get(pid) || { projects: 0 }).projects;
       const label = roleOf(s, pid);
-      const left = swapsLeft(swapsUsed);
+      const left = swapsLeft(swapsUsed, level);
       const b = el(left ? 'button' : 'div', cls + ' cr-filled' + (armed === s.pos ? ' cr-armed' : '') + (left ? '' : ' cr-locked'));
       const photo = photoOf(p, pts);
       if (left) photo.append(el('span', 'cr-rm', '×'));
-      if (armed === s.pos) photo.append(el('span', 'cr-confirm', 'Tap again to remove. Uses 1 of ' + left + ' swaps'));
+      if (armed === s.pos) photo.append(el('span', 'cr-confirm', level.swaps === Infinity ? 'Tap again to remove' : 'Tap again to remove. Uses 1 of ' + left + ' swap' + (left === 1 ? '' : 's')));
       b.append(photo, caption(label, p.name, films));
       const desc = label + ': ' + p.name + ', ' + plural(films, 'film') + ', +' + pts + '. ';
       if (left) {
         b.type = 'button';
-        b.setAttribute('aria-label', desc + (armed === s.pos ? 'Press again to remove (uses a swap)' : 'Remove (uses a swap, ' + left + ' left)'));
+        b.setAttribute('aria-label', desc + (armed === s.pos ? 'Press again to remove' + (left === Infinity ? '' : ' (uses a swap)') : left === Infinity ? 'Remove' : 'Remove (uses a swap, ' + left + ' left)'));
         b.onclick = () => tapFilled(s.pos);
       } else b.setAttribute('aria-label', desc + 'No swaps left');
       return b;
@@ -534,10 +581,12 @@ async function game(main, opts) {
     count.textContent = line;
     barCount.textContent = line;
     submit.disabled = n < core.length;
-    const left = swapsLeft(swapsUsed);
-    swapsEl.textContent = 'Swaps left: ' + left;
-    swapsM.textContent = 'Swaps ' + left;
-    swapsM.setAttribute('aria-label', 'Swaps left: ' + left);
+    const left = swapsLeft(swapsUsed, level);
+    const n2 = left === Infinity ? 'unlimited' : String(left);
+    swapsEl.textContent = 'Swaps left: ' + n2;
+    swapsM.textContent = left === Infinity ? 'Swaps ∞' : 'Swaps ' + left;
+    swapsM.setAttribute('aria-label', 'Swaps left: ' + n2);
+    renderLevels();
     renderHints();
     renderCrewList(res);
     drawLinks(res);
@@ -620,6 +669,11 @@ async function game(main, opts) {
         x += Math.abs(x - cx) > Math.abs(y - cy) ? 0 : 16 * (t % 2 ? -1 : 1) * (t + 1);
         y += Math.abs(x - cx) > Math.abs(y - cy) ? 12 * (t % 2 ? -1 : 1) * (t + 1) : 0;
       }
+      /* never outside the score card: a pill may sit on another pill, never on a face or a name */
+      const padX = Math.max(12, w * 0.09);
+      const padY = Math.max(9, w * 0.065);
+      x = Math.min(c.x1 - padX, Math.max(c.x0 + padX, x));
+      y = Math.min(c.y1 - padY, Math.max(c.y0 + padY, y));
       placed.push([x, y]);
       const p = el('button', 'cr-xpill' + (activeLink === k ? ' on' : ''), '+' + l.points);
       p.type = 'button';
@@ -705,7 +759,7 @@ async function game(main, opts) {
   function onPick(r, from) {
     const res = placePick({ slots, picks, pid: r.id, anchorId: anchor.id, collab, jobs: anchor.jobs.get(r.id) });
     if (res.error) {
-      sb.say(pickMessage(res, { name: r.name, anchorName: first, kind, swaps: swapsLeft(swapsUsed) }), 'error');
+      sb.say(pickMessage(res, { name: r.name, anchorName: first, kind, swaps: swapsLeft(swapsUsed, level) }), 'error');
       sb.show(false);
       sb.input.focus();
       sb.input.select();
@@ -746,50 +800,118 @@ async function game(main, opts) {
   }
   function remove(pos) {
     const pid = picks[pos];
-    const res = removePick({ picks, swapsUsed }, pos);
+    const res = removePick({ picks, swapsUsed }, pos, level);
     if (res.error) return sb.say('No swaps left: your crew is locked in.', 'error');
     delete picks[pos];
     swapsUsed = res.swapsUsed;
     renderBoard();
-    const left = swapsLeft(swapsUsed);
-    sb.say('Removed ' + who(pid).name + '. ' + (left ? plural(left, 'swap') + ' left.' : 'No swaps left: the rest of your crew is locked in.'));
+    const left = swapsLeft(swapsUsed, level);
+    sb.say('Removed ' + who(pid).name + '. ' + (left === Infinity ? '' : left ? plural(left, 'swap') + ' left.' : 'No swaps left: the rest of your crew is locked in.'));
     board.children[pos]?.focus();
     save();
     refreshCrossovers();
   }
 
-  /* ---- hints ---- */
-  const hintNext = () => nextHint({ targets: hintTargets, picked: new Set(Object.values(picks)), hints, filmsOf: (pid) => sharedFilms(anchor, pid, 'Actor') });
-  function renderHints() {
-    const left = WEIGHTS.hintMax - hints.length;
-    const can = !!hintNext();
-    hintBtn.textContent = left ? 'Hint · ' + left + ' left · −' + WEIGHTS.hintCost + ' pts' : 'No hints left';
-    hintBtnM.textContent = left ? 'Hint · ' + left + ' left · −' + WEIGHTS.hintCost : 'No hints left';
-    [hintBtn, hintBtnM].forEach((b) => (b.disabled = !can));
-    hintCell.classList.toggle('cr-has-hints', hints.length > 0);
-    const found = foundHints(hints, picks);
-    hintList.replaceChildren(...hints.map((h, i) => {
-      const c = el('div', 'cr-hcard' + (found[i] ? ' cr-found' : ''));
-      const t = el('div', 'cr-hc-t');
+  /* ---- levels: chosen before the game starts; locked after the first pick, hint or swap ---- */
+  function renderLevels() {
+    if (mode !== 'play') return;
+    const locked = Object.keys(picks).length > 0 || hints.length > 0 || swapsUsed > 0;
+    levels.querySelectorAll('.cr-seg-b').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.v === level.id));
+      b.setAttribute('aria-disabled', String(locked && b.dataset.v !== level.id));
+    });
+    levels.classList.toggle('cr-locked', locked);
+    levelNote.textContent = LEVEL_LINE[level.id] + (locked ? ' Set for this game.' : '');
+  }
+
+  /* ---- hints: one-way and cumulative; never a name ---- */
+  const posterHint = () => level.posters === 'free' || hints.some((h) => h.type === 'posters');
+  const hintNext = () => nextHint({
+    level, targets: hintTargets, picked: new Set(Object.values(picks)), hints, who,
+    filmsOf: (pid, role) => sharedFilms(anchor, pid, role),
+  });
+  const ptsText = (n) => (n ? '−' + n + ' pt' + (n === 1 ? '' : 's') : 'free');
+  const HINT_STEPS = {
+    standard: 'Hint 1: ' + poss + ' best-known films (−1). Hint 2: a close collaborator’s role and one film they made together (−2). Hint 3: that person’s initials and a blurred photo (−2). No hint ever names anyone.',
+    easy: 'Each hint shows a close collaborator’s role and one film they made together, then that person’s initials and a blurred photo. 1 point each, as many as you like. No hint ever names anyone.',
+    expert: 'One hint: a close collaborator’s role and one film they made together (−2). No hint ever names anyone.',
+  };
+  function knownStrip() {
+    const films = knownFor(anchor);
+    const wrap = el('div', 'cr-known-in');
+    const top = el('p', 'cr-hc-top');
+    top.append(el('span', 'lab cr-hc-n', level.posters === 'free' ? 'Known for' : 'Hint 1 · Known for'));
+    if (level.posters === 'free') top.append(el('span', 'cr-chip', 'Free on Easy'));
+    const row = el('ol', 'cr-known-row');
+    row.setAttribute('aria-label', first + '’s best-known films');
+    films.forEach((f) => {
+      const li = el('li', 'cr-kf');
+      const t = el('span', 'cr-kf-t', f.title);
+      li.append(poster(f.poster, 'cr-poster cr-kf-p'), t, el('span', 'cr-kf-y', String(f.year)));
+      row.append(li);
+    });
+    wrap.append(top, row);
+    return wrap;
+  }
+  function hintCard(h, i, found) {
+    const n = i + 1;
+    const c = el('div', 'cr-hcard' + (found ? ' cr-found' : '') + ' cr-h-' + h.type);
+    const t = el('div', 'cr-hc-t');
+    const top = el('p', 'cr-hc-top');
+    top.append(el('span', 'lab cr-hc-n', 'Hint ' + n));
+    if (found) top.append(el('span', 'cr-chip', 'Found'));
+    if (h.type === 'film') {
+      const role = ROLE_NOUN[h.role] || 'collaborator';
+      t.append(top, el('p', 'cr-hc-role', capital(role)));
       const film = el('p', 'cr-hc-film');
       film.append(el('span', 'cr-rc-title', h.film.title), ', ' + h.film.year);
-      const top = el('p', 'cr-hc-top');
-      top.append(el('span', 'lab cr-hc-n', 'Hint ' + (i + 1)));
-      if (found[i]) top.append(el('span', 'cr-chip', 'Found'));
-      t.append(top, film, el('p', 'cr-hc-clue', 'One of ' + first + '’s closest collaborators was in this film.'));
+      t.append(film, el('p', 'cr-hc-clue', 'One of ' + poss + ' closest collaborators ' + (HINT_VERB[h.role] || 'worked on') + ' this film.'));
       c.append(poster(h.film.poster), t);
-      return c;
-    }));
+    } else {
+      const prev = hints.slice(0, i).reverse().find((x) => x.target === h.target && x.type === 'film');
+      t.append(top, el('p', 'cr-hc-role', 'Initials'), el('p', 'cr-hc-ini', h.initials));
+      t.append(el('p', 'cr-hc-clue', prev ? 'The ' + (ROLE_NOUN[prev.role] || 'collaborator') + ' from ' + prev.film.title + '.' : 'Another of ' + poss + ' closest collaborators.'));
+      const sil = el('span', 'cr-sil');
+      if (h.photo && !found) {
+        const im = el('img');
+        im.src = img(h.photo, 'w92');
+        im.alt = '';
+        sil.append(im);
+      } else if (h.photo) sil.append(face(who(h.target).name, h.photo, 'cr-face', 'w92'));
+      c.append(sil, t);
+    }
+    return c;
+  }
+  function renderHints() {
+    const next = hintNext();
+    const used = hints.length;
+    const left = level.hintMax === Infinity ? null : level.hintMax - used;
+    const cost = next ? ptsText(next.cost) : '';
+    const label = !next ? (left === 0 ? 'No hints left' : 'No more hints') : left == null ? 'Hint · ' + cost : 'Hint · ' + left + ' left · ' + cost;
+    hintBtn.textContent = label;
+    hintBtnM.textContent = !next ? label : left == null ? 'Hint · ' + cost.replace(' pts', '').replace(' pt', '') : 'Hint · ' + left + ' left · ' + cost.replace(' pts', '').replace(' pt', '');
+    hintBtn.setAttribute('aria-label', next ? 'Use a hint (' + (next.cost ? 'costs ' + plural(next.cost, 'point') : 'free') + (left == null ? '' : ', ' + left + ' left') + ')' : label);
+    hintBtnM.setAttribute('aria-label', hintBtn.getAttribute('aria-label'));
+    [hintBtn, hintBtnM].forEach((b) => (b.disabled = !next || play.classList.contains('cr-done')));
+    hintNote.textContent = HINT_STEPS[level.id];
+    hintCell.classList.toggle('cr-has-hints', used > 0);
+    knownEl.replaceChildren(...(posterHint() && level.posters !== 'never' ? [knownStrip()] : []));
+    const found = foundHints(hints, picks);
+    hintList.replaceChildren(...hints.map((h, i) => (h.type === 'posters' ? null : hintCard(h, i, found[i]))).filter(Boolean));
   }
   const useHint = () => {
     const h = hintNext();
     if (!h) return;
     hints.push(h);
+    renderLevels();
     renderHints();
     renderLive();
     save();
-    sb.say('Hint ' + hints.length + ': ' + h.film.title + ', ' + h.film.year + '.');
-    const c = hintList.lastChild;
+    const said = h.type === 'posters' ? 'Hint ' + hints.length + ': ' + poss + ' best-known films.'
+      : h.type === 'film' ? 'Hint ' + hints.length + ': a ' + ROLE_NOUN[h.role] + ' from ' + h.film.title + ', ' + h.film.year + '.'
+      : 'Hint ' + hints.length + ': initials ' + h.initials;
+    sb.say(said + (h.cost ? ' −' + plural(h.cost, 'point') + '.' : ''));
+    const c = h.type === 'posters' ? knownEl : hintList.lastChild;
     if (c && hintBtnM.offsetParent) c.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' });
   };
   hintBtn.onclick = useHint;
@@ -815,12 +937,13 @@ async function game(main, opts) {
   async function reveal(animate) {
     const all = [...Object.values(picks), ...Object.values(bench)].filter((x) => x != null);
     const both = D.pairGetter(await D.crossovers(all, anchor));
-    const mine = scoreCrew({ slots, picks: fullPicks(picks), collab, topActors, hints: hints.length, shared: both });
+    const mine = scoreCrew({ slots, picks: fullPicks(picks), collab, topActors, hintPoints: hintPoints(hints), shared: both });
     const theirs = scoreCrew({ slots, picks: bench, collab, topActors, shared: both });
     const pct = percentOf(mine.total, theirs.total);
     clearTimeout(armTimer);
     armed = null;
     play.classList.add('cr-done');
+    levels.querySelectorAll('.cr-seg-b').forEach((b) => b.setAttribute('aria-disabled', String(b.dataset.v !== level.id)));
     const show = (which, anim) => {
       const res = which === 'mine' ? mine : theirs;
       shownRes = res;
@@ -879,7 +1002,7 @@ async function game(main, opts) {
     const sec = el('div', 'cr-hero');
     const big = el('p', 'cr-total');
     big.append(el('span', 'cr-pts', String(mine.total)), el('span', 'cr-unit', ' pts'));
-    sec.append(el('p', 'lab cr-eyebrow', mode === 'daily' ? 'Crew #' + number : 'Free play'), big, el('p', 'cr-vs', pct + '% of the strongest crew we found (' + theirs.total + ' pts)'));
+    sec.append(el('p', 'lab cr-eyebrow', (mode === 'daily' ? 'Crew #' + number : 'Free play') + ' · ' + level.name), big, el('p', 'cr-vs', pct + '% of the strongest crew we found (' + theirs.total + ' pts)'));
     if (pct > 100) sec.classList.add('cr-beat');
     return sec;
   }
@@ -909,7 +1032,7 @@ async function game(main, opts) {
   }
   function shareBlock(res, pct) {
     const sec = el('div', 'cr-share');
-    const text = shareText({ number: mode === 'daily' ? number : null, total: res.total, percent: pct, result: res, hints: hints.length, swaps: swapsUsed, url: mode === 'daily' ? SHARE_URL : SHARE_URL + '/play/' + anchor.id });
+    const text = shareText({ number: mode === 'daily' ? number : null, total: res.total, percent: pct, result: res, hints: hints.length, swaps: swapsUsed, level, url: mode === 'daily' ? SHARE_URL : SHARE_URL + '/play/' + anchor.id });
     const pre = el('pre', 'cr-share-t', text);
     const share = el('button', 'cr-submit', 'Share');
     share.type = 'button';
@@ -937,8 +1060,10 @@ async function game(main, opts) {
     };
     const again = el('button', 'cr-ghost cr-again-b', 'Play again');
     again.type = 'button';
+    /* the same kind of anchor (the daily's actors, or directors after a director), the same level */
     again.onclick = () => {
-      const a = playAgainAnchor(data.daily, { daily: dailyAnchor(date, data.daily)?.id, played: playedToday(date) });
+      const a = playAgainAnchor(kind === 'director' ? data.directors || [] : data.daily, { daily: dailyAnchor(date, data.daily)?.id, played: playedToday(date) });
+      if (mode === 'play') store.set(LEVEL, level.id);
       location.hash = a ? '#/crew/play/' + a.id : '#/crew/play';
     };
     const own = el('a', 'mc-link cr-own', 'pick your own anchor');
@@ -946,7 +1071,7 @@ async function game(main, opts) {
     const row = el('div', 'cr-share-row');
     row.append(share, again, done);
     const sub = el('p', 'cr-share-sub');
-    sub.append(mode === 'daily' ? 'Play again deals a random director; your daily result stays saved. Or ' : 'Play again deals another random director. Or ', own, '.');
+    sub.append(mode === 'daily' ? 'Play again deals a random actor in free play; your daily result stays saved. Or ' : 'Play again deals another random ' + kind + ' at ' + level.name + '. Or ', own, '.');
     sec.append(el('h2', 'lab cr-eyebrow', 'Share'), pre, row, sub);
     return sec;
   }

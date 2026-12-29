@@ -4,22 +4,42 @@
  *
  * Eight squares around a live score card (the logo mark's 3x3; the anchor sits beside the board). The player searches
  * for anyone; a pick is placed by the role they have on the anchor's films (placePick). Four core squares must be
- * filled to submit; the rest are optional. Placing is free; removing a placed person uses one of WEIGHTS.swaps.
+ * filled to submit; the rest are optional. Placing is free; removing a placed person uses one of the level's swaps.
  * One submission. Scoring:
  *   1. films together: projects shared with the anchor, capped at WEIGHTS.baseCap (shown live on each square);
  *   2. crossovers: per pair of picks, +1 per film they made together without the anchor, up to WEIGHTS.linkCap;
  *   3. deep cut: +WEIGHTS.deepCut for an actor outside the benchmark's top WEIGHTS.deepCutTop actors who still
  *      shares WEIGHTS.deepCutMin+ projects with the anchor;
- *   4. hints: WEIGHTS.hintCost per hint used, taken off the total (never below 0);
+ *   4. hints: each hint's cost (LEVELS) taken off the total (never below 0);
  *   5. benchmark: the anchor's closest well-known collaborators, one per square, scored by the same rules ("the
  *      strongest crew we found").
  */
 import { isCountedCast } from './pairings.js';
 
 /* Starting values; see the tuning notes in CLAUDE.md ("Crew game"). */
-export const WEIGHTS = { baseCap: 10, linkCap: 3, deepCut: 2, deepCutTop: 5, deepCutMin: 2, wellScored: 3, hintMax: 3, hintCost: 2, swaps: 3 };
+export const WEIGHTS = { baseCap: 10, linkCap: 3, deepCut: 2, deepCutTop: 5, deepCutMin: 2, wellScored: 3 };
 /* The daily quality gate: the benchmark must reach this, so "the people he keeps coming back to" is true. */
 export const DAILY_MIN_BENCH = 45;
+/* The daily anchor is a household-name actor: a well-known score (WELL_KNOWN, the Actor role) of TIER1 or more. */
+export const TIER1 = 0.9;
+export const isTier1 = (score) => score >= TIER1;
+/* Ranking (benchmark, hint targets, deep cuts) counts at most this many films per TMDB collection, so a franchise
+   co-star doesn't outrank a long-time collaborator; points still count every film. */
+export const RANK_PER_COLLECTION = 2;
+
+/*
+ * Difficulty levels (free play; the daily is always Standard). hintMax: hints a game may use; swaps: removals;
+ * posters: the "Known for" strip ('hint': the first hint; 'free': shown from the start; 'never'); cost: points per
+ * hint type ('posters', 'film': a collaborator's role and one film with the anchor, 'face': their initials and a
+ * blurred headshot). Scores compare only within a level.
+ */
+export const LEVELS = {
+  easy: { id: 'easy', name: 'Easy', hintMax: Infinity, swaps: Infinity, posters: 'free', cost: { posters: 0, film: 1, face: 1 } },
+  standard: { id: 'standard', name: 'Standard', hintMax: 3, swaps: 3, posters: 'hint', cost: { posters: 1, film: 2, face: 2 } },
+  expert: { id: 'expert', name: 'Expert', hintMax: 1, swaps: 1, posters: 'never', cost: { posters: 0, film: 2, face: 2 } },
+};
+export const levelOf = (id) => LEVELS[id] || LEVELS.standard;
+export const KNOWN_FOR = 5; // posters in the "Known for" strip
 export const SHARE_URL = 'https://usualsuspects-film.vercel.app/#/crew';
 
 /* Crew roles a Flex square takes, in tie-break order. */
@@ -62,25 +82,39 @@ export const boardRoles = (slots) => [...new Set(slots.flatMap((s) => s.accepts)
  */
 export function collaborators(anchor) {
   const out = new Map();
+  const units = new Map(); // pid -> role -> unit (collection, or the film) -> films
   anchor.films.forEach((f) => {
+    const unit = f.collection ? 'c' + f.collection : 'f' + f.id;
     f.people.forEach((roles, pid) => {
       if (pid === anchor.id) return;
       let c = out.get(pid);
-      if (!c) out.set(pid, (c = { projects: 0, roles: new Map(), films: [] }));
+      if (!c) {
+        out.set(pid, (c = { projects: 0, roles: new Map(), films: [], rank: new Map() }));
+        units.set(pid, new Map());
+      }
       c.projects++;
       c.films.push(f.id);
-      roles.forEach((r) => c.roles.set(r, (c.roles.get(r) || 0) + 1));
+      const u = units.get(pid);
+      [...roles, '*'].forEach((r) => {
+        if (r !== '*') c.roles.set(r, (c.roles.get(r) || 0) + 1);
+        if (!u.has(r)) u.set(r, new Map());
+        u.get(r).set(unit, (u.get(r).get(unit) || 0) + 1);
+      });
     });
   });
+  /* rank: films per role counting at most RANK_PER_COLLECTION per collection ('*': any role) */
+  units.forEach((byRole, pid) => byRole.forEach((m, r) => out.get(pid).rank.set(r, [...m.values()].reduce((s, n) => s + Math.min(RANK_PER_COLLECTION, n), 0))));
   return out;
 }
 
 /* People credited in `role` on films shared with the anchor, best first: films together in that role, then all
-   projects together, then name. min: the fewest films in that role. */
+   projects together, then name, each counting at most RANK_PER_COLLECTION films per collection (inRole, projects);
+   min: the fewest (real) films in that role. */
 export function rankRole(collab, role, names = new Map(), min = 1) {
+  const rk = (c, r) => (c.rank ? c.rank.get(r) || 0 : r === '*' ? c.projects : c.roles.get(r) || 0);
   return [...collab]
     .filter(([, c]) => (c.roles.get(role) || 0) >= min)
-    .map(([id, c]) => ({ id, name: names.get(id) || '', inRole: c.roles.get(role), projects: c.projects }))
+    .map(([id, c]) => ({ id, name: names.get(id) || '', inRole: rk(c, role), projects: rk(c, '*') }))
     .sort((a, b) => b.inRole - a.inRole || b.projects - a.projects || a.name.localeCompare(b.name));
 }
 
@@ -182,46 +216,62 @@ export function mainJob(jobs) {
   return [...by].sort((a, b) => b[1] - a[1] || rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))[0]?.[0] || null;
 }
 
-/* The role a placed person holds in their square: the accepted role they have the most films in. */
+/* The role a placed person holds in their square: the accepted role they have the most films in (secondary roles
+   only if nothing else fits, as in roleFor). */
 export function placedRole(slot, collab, pid) {
   const c = collab.get(pid);
   if (!c) return slot.accepts[0];
-  return [...slot.accepts].sort((a, b) => (c.roles.get(b) || 0) - (c.roles.get(a) || 0) || slot.accepts.indexOf(a) - slot.accepts.indexOf(b))[0];
+  const has = slot.accepts.filter((r) => (c.roles.get(r) || 0) > 0);
+  const primary = has.filter((r) => !SECONDARY_ROLES.includes(r));
+  return [...(primary.length ? primary : has.length ? has : slot.accepts)].sort((a, b) => (c.roles.get(b) || 0) - (c.roles.get(a) || 0) || slot.accepts.indexOf(a) - slot.accepts.indexOf(b))[0];
 }
 
+/* Writer and producer credits usually ride along with directing: they place someone only when they have no other
+   board role (Adam McKay on Will Ferrell's films is the director, not a producer). */
+export const SECONDARY_ROLES = ['Writer', 'Producer'];
+/*
+ * The board role a person fills: among their board roles (secondary ones only if there is nothing else), the one
+ * with the most films with the anchor; on a tie, one with a free square (free(role) says), then a crew role before
+ * acting (a director who cameos in his own films is the director), then board order. null: no board role.
+ */
+export function roleFor(slots, c, free = () => true) {
+  if (!c) return null;
+  const roles = boardRoles(slots);
+  const all = roles.filter((r) => (c.roles.get(r) || 0) > 0);
+  const primary = all.filter((r) => !SECONDARY_ROLES.includes(r));
+  const fits = primary.length ? primary : all;
+  const order = (r) => (r === 'Actor' ? 99 : roles.indexOf(r));
+  return [...fits].sort((a, b) => c.roles.get(b) - c.roles.get(a) || !!free(b) - !!free(a) || order(a) - order(b))[0] || null;
+}
 /*
  * Where a pick goes. picks: { [pos]: pid }; jobs: the person's every credit on the anchor's films (anchor.jobs),
- * for the "works on X's films as a casting director" message.
- * A person who fits several board roles goes where they have the most films with the anchor; on a tie, to a role
- * with a free square, then the earlier role in boardRoles order.
+ * for the "works on X's films as a casting director" message. The role is roleFor's.
  * Returns { pos, role } or { error: 'anchor' | 'duplicate' | 'none' | 'otherRole' | 'full', role, group, job }.
  */
 export function placePick({ slots, picks, pid, anchorId, collab, jobs = null }) {
   if (pid === anchorId) return { error: 'anchor' };
   if (Object.values(picks).includes(pid)) return { error: 'duplicate' };
   const c = collab.get(pid);
-  const roles = boardRoles(slots);
-  const fits = c ? roles.filter((r) => (c.roles.get(r) || 0) > 0) : [];
-  if (!fits.length) {
+  const free = (r) => slots.find((s) => s.accepts.includes(r) && picks[s.pos] == null);
+  const role = roleFor(slots, c, free);
+  if (!role) {
     const job = mainJob(jobs);
     return job ? { error: 'otherRole', job } : { error: 'none' };
   }
-  const free = (r) => slots.find((s) => s.accepts.includes(r) && picks[s.pos] == null);
-  const role = [...fits].sort((a, b) => c.roles.get(b) - c.roles.get(a) || !!free(b) - !!free(a) || roles.indexOf(a) - roles.indexOf(b))[0];
   const s = free(role);
   return s ? { pos: s.pos, role } : { error: 'full', role, group: slots.find((x) => x.accepts.includes(role)).group };
 }
 
 /* Removing a placed person uses a swap; with none left, nothing can be removed. Returns the new state or
    { error: 'noSwaps' | 'empty' }. */
-export function removePick({ picks, swapsUsed = 0 }, pos, W = WEIGHTS) {
+export function removePick({ picks, swapsUsed = 0 }, pos, L = LEVELS.standard) {
   if (picks[pos] == null) return { error: 'empty' };
-  if (swapsUsed >= W.swaps) return { error: 'noSwaps' };
+  if (swapsUsed >= L.swaps) return { error: 'noSwaps' };
   const next = { ...picks };
   delete next[pos];
   return { picks: next, swapsUsed: swapsUsed + 1 };
 }
-export const swapsLeft = (swapsUsed, W = WEIGHTS) => Math.max(0, W.swaps - swapsUsed);
+export const swapsLeft = (swapsUsed, L = LEVELS.standard) => Math.max(0, L.swaps - swapsUsed);
 
 const article = (noun) => (/^[aeiou]/i.test(noun) ? 'an ' : 'a ') + noun;
 /* The player-facing line for a placePick error. kind: the anchor kind ('director' | 'actor'); swaps: swaps left. */
@@ -249,12 +299,13 @@ export const livePoints = (collab, pid, W = WEIGHTS) => Math.min(W.baseCap, (col
 
 /*
  * Score a crew. slots: slotsFor(...); picks: { [pos]: pid | null }; collab: collaborators(anchor);
- * topActors: the benchmark's actors in rank order (the first WEIGHTS.deepCutTop are "the top"); hints: hints used;
+ * topActors: the benchmark's actors in rank order (the first WEIGHTS.deepCutTop are "the top"); hintPoints: what
+ * the hints used cost (hintPoints());
  * shared(a, b): the films a and b made together without the anchor (already filtered: counted, not shorts), best
  * first. Returns { slots: [{ pos, kind, pid, films, base, deepCut, crossover, points }],
  * crossovers: [{ a, b, points, films }], gross, hintCost, total }.
  */
-export function scoreCrew({ slots, picks, collab, topActors = [], hints = 0, shared = () => [] }, W = WEIGHTS) {
+export function scoreCrew({ slots, picks, collab, topActors = [], hintPoints = 0, shared = () => [] }, W = WEIGHTS) {
   const top = topActors.slice(0, W.deepCutTop);
   const rows = slots.map((s) => {
     const pid = picks[s.pos] ?? null;
@@ -278,7 +329,7 @@ export function scoreCrew({ slots, picks, collab, topActors = [], hints = 0, sha
   }
   rows.forEach((r) => (r.points = r.base + r.deepCut));
   const gross = rows.reduce((s, r) => s + r.points, 0) + crossovers.reduce((s, l) => s + l.points, 0);
-  const hintCost = hints * W.hintCost;
+  const hintCost = hintPoints;
   return { slots: rows, crossovers, gross, hintCost, total: Math.max(0, gross - hintCost) };
 }
 
@@ -304,13 +355,23 @@ export function connectorsFor(res) {
   return res.crossovers.map((l) => ({ from: pos.get(l.a), to: pos.get(l.b), points: l.points, films: l.films, a: l.a, b: l.b }));
 }
 
+/* How many well-known people to find per group for a board: one per square, plus one spare (someone whose best role is
+   another square, like a director with acting credits, is skipped). The page and the build use the same numbers. */
+export function benchNeed(slots) {
+  const need = {};
+  slots.forEach((s) => (need[s.group] = (need[s.group] || 1) + 1));
+  return need;
+}
+/* The board role a person would be placed in on an empty board (placePick's roleFor). */
+export const bestRole = (slots, collab, pid) => roleFor(slots, collab.get(pid));
 /* The benchmark crew: per square, the next well-known collaborator in its group (ranked: { Actor, Director, Flex:
-   [ids] }, best first), no one twice. */
-export function benchmarkPicks(slots, ranked) {
+   [ids] }, best first), no one twice. With collab, only someone a search would place there (bestRole): a director
+   with a few acting credits fills the director square, not a co-star one. */
+export function benchmarkPicks(slots, ranked, collab = null) {
   const used = new Set();
   const picks = {};
   slots.forEach((s) => {
-    const hit = (ranked[s.group] || []).find((id) => !used.has(id));
+    const hit = (ranked[s.group] || []).find((id) => !used.has(id) && (!collab || s.accepts.includes(bestRole(slots, collab, id))));
     picks[s.pos] = hit ?? null;
     if (hit != null) used.add(hit);
   });
@@ -323,27 +384,58 @@ export const percentOf = (score, bench) => (bench > 0 ? Math.round((score / benc
 /* The anchor's films with `pid` (in `role`, or any role), most-voted first. */
 export const sharedFilms = (anchor, pid, role = null) =>
   anchor.films.filter((f) => (role ? f.people.get(pid)?.has(role) : f.people.has(pid))).sort((a, b) => (b.votes || 0) - (a.votes || 0) || a.year - b.year);
+/* "Known for": the anchor's best-known films (most votes), one per collection (two Hunger Games posters say less
+   than one), for the poster strip. */
+export function knownFor(anchor, n = KNOWN_FOR) {
+  const seen = new Set();
+  return [...anchor.films].sort((a, b) => (b.votes || 0) - (a.votes || 0) || a.year - b.year)
+    .filter((f) => !f.collection || (!seen.has(f.collection) && seen.add(f.collection)))
+    .slice(0, n)
+    .map((f) => ({ id: f.id, title: f.title, year: f.year, poster: f.poster || null }));
+}
+/* "R. D. N.": a name's initials (at most 3). */
+export const initials = (name) => String(name || '').split(/\s+/).filter(Boolean).slice(0, 3).map((w) => w[0].toUpperCase() + '.').join(' ');
+
 /*
- * The next hint, or null: aimed at the highest-ranked benchmark actor (targets, best first) not yet picked and not
- * already hinted; the clue is their most-voted film with the anchor, skipping a film an earlier hint showed. A hint
- * is { target, film: { id, title, year, poster } }: the page shows only the film, never the person.
+ * The next hint for a level, or null. Hints are one-way and cumulative; none ever names a person.
+ *   posters (Standard's first hint): the "Known for" strip;
+ *   film: one of the closest collaborators' role and one film they made with the anchor;
+ *   face: that collaborator's initials and a blurred headshot.
+ * Targets are the benchmark crew, closest first (targets: [{ pid, role }]). A film hint is followed by a face hint
+ * for the same person (if still unpicked) before the next person gets one. filmsOf(pid, role): their films with the
+ * anchor in that role, most-voted first; a film hint skips films earlier hints showed. who(pid): { name, photo }.
+ * Returns { type, cost, target?, role?, film?, initials?, photo? }.
  */
-export function nextHint({ targets, picked, hints = [], filmsOf }, W = WEIGHTS) {
-  if (hints.length >= W.hintMax) return null;
-  const hinted = new Set(hints.map((h) => h.target));
-  const shown = new Set(hints.map((h) => h.film.id));
-  for (const t of targets) {
-    if (picked.has(t) || hinted.has(t)) continue;
-    const films = filmsOf(t);
-    const f = films.find((x) => !shown.has(x.id)) || films[0];
-    if (f) return { target: t, film: { id: f.id, title: f.title, year: f.year, poster: f.poster || null } };
+export function nextHint({ level = LEVELS.standard, targets, picked, hints = [], filmsOf, who = () => ({}) }) {
+  if (hints.length >= level.hintMax) return null;
+  if (level.posters === 'hint' && !hints.some((h) => h.type === 'posters')) return { type: 'posters', cost: level.cost.posters };
+  const given = new Map();
+  hints.forEach((h) => h.target != null && given.set(h.target, [...(given.get(h.target) || []), h.type]));
+  const recent = hints.map((h) => h.target).filter((t) => t != null).reverse();
+  const roleOf = new Map(targets.map((t) => [t.pid, t.role]));
+  const shown = new Set(hints.filter((h) => h.film).map((h) => h.film.id));
+  for (const pid of [...new Set([...recent, ...targets.map((t) => t.pid)])]) {
+    if (picked.has(pid) || !roleOf.has(pid)) continue;
+    const done = given.get(pid) || [];
+    const role = roleOf.get(pid);
+    if (!done.includes('film')) {
+      const films = filmsOf(pid, role);
+      const f = films.find((x) => !shown.has(x.id)) || films[0];
+      if (f) return { type: 'film', cost: level.cost.film, target: pid, role, film: { id: f.id, title: f.title, year: f.year, poster: f.poster || null } };
+    }
+    if (!done.includes('face')) {
+      const p = who(pid);
+      return { type: 'face', cost: level.cost.face, target: pid, role, initials: initials(p.name), photo: p.photo || null };
+    }
   }
   return null;
 }
+/* What the hints used cost, in points. */
+export const hintPoints = (hints) => hints.reduce((s, h) => s + (h.cost || 0), 0);
 /* Which hints the player has since answered (picked the person the hint pointed to): one boolean per hint. */
 export const foundHints = (hints, picks) => {
   const picked = new Set(Object.values(picks));
-  return hints.map((h) => picked.has(h.target));
+  return hints.map((h) => h.target != null && picked.has(h.target));
 };
 
 /* ---------- seeded randomness (same generator as the Featured rotation) ---------- */
@@ -380,8 +472,8 @@ const dayNumber = (key) => Math.round((Date.parse(key + 'T00:00:00Z') - Date.par
 export const crewNumber = (key) => dayNumber(key) + 1;
 /*
  * Today's anchor from the eligible list (src/crewData.json, built by scripts/build-crew.mjs): the list is dealt in
- * seeded shuffles of its whole length, so no director repeats until all have been used, and a new deal never starts
- * with the director that ended the previous one. Same date, same anchor.
+ * seeded shuffles of its whole length, so no anchor repeats until all have been used, and a new deal never starts
+ * with the anchor that ended the previous one. Same date, same anchor.
  */
 export function dailyAnchor(key, eligible) {
   if (!eligible.length) return null;
@@ -397,10 +489,11 @@ export function dailyAnchor(key, eligible) {
   };
   return eligible[deal(Math.floor(n / L))[n % L]];
 }
-/* The daily quality gate: 6+ WELL-KNOWN actor candidates (2+ films, billed in the top 10 on one) and a benchmark
-   crew worth DAILY_MIN_BENCH+ points. The build script adds: a photo, 5+ films directed. */
-export const dailyEligible = (c) => c.actors >= 6 && c.bench >= DAILY_MIN_BENCH;
-/* "Play again": a random eligible director the player hasn't played today, never today's daily; null when none. */
+/* The daily quality gate: 6+ WELL-KNOWN co-star candidates (2+ films, billed in the top 10 on one), at least one
+   well-known director with 2+ films together, and a benchmark crew worth DAILY_MIN_BENCH+ points. The build script
+   adds: a Tier 1 actor (isTier1) with a photo. Director anchors (free play's random deal) skip the director rule. */
+export const dailyEligible = (c, kind = 'actor') => c.actors >= 6 && (kind !== 'actor' || c.directors >= 1) && c.bench >= DAILY_MIN_BENCH;
+/* "Play again": a random eligible anchor the player hasn't played today, never today's daily; null when none. */
 export function playAgainAnchor(eligible, { daily, played = [] }, rnd = Math.random) {
   const skip = new Set([daily, ...played]);
   const left = eligible.filter((d) => !skip.has(d.id));
@@ -408,15 +501,15 @@ export function playAgainAnchor(eligible, { daily, played = [] }, rnd = Math.ran
 }
 
 /* ---------- share ---------- */
-/* No names: the 3x3 in squares only (amber center, purple = a pick that scored 3+, dark = under 3 or empty), then
-   crossovers (points), swaps and hints used, then the link. */
-export function shareText({ number, total, percent, result, hints = 0, swaps = 0, url = SHARE_URL, W = WEIGHTS }) {
+/* No names: the level, the 3x3 in squares only (amber center, purple = a pick that scored 3+, dark = under 3 or
+   empty), then crossovers (points), swaps and hints used, then the link. */
+export function shareText({ number, total, percent, result, hints = 0, swaps = 0, level = LEVELS.standard, url = SHARE_URL, W = WEIGHTS }) {
   const by = new Map(result.slots.map((r) => [r.pos, r]));
   const cell = (pos) => (pos === 4 ? '🟧' : (by.get(pos)?.points || 0) >= W.wellScored ? '🟪' : '⬛');
   const grid = [0, 3, 6].map((row) => [0, 1, 2].map((c) => cell(row + c)).join('')).join('\n');
   const cross = result.crossovers.reduce((s, l) => s + l.points, 0);
   return [
-    'Usual Suspects Crew ' + (number ? '#' + number : '(free play)'),
+    'Usual Suspects Crew ' + (number ? '#' + number : '(free play)') + ' · ' + level.name,
     total + ' pts · ' + percent + '%',
     grid,
     'Crossovers ' + cross + ' · Swaps ' + swaps + ' · Hints ' + hints,

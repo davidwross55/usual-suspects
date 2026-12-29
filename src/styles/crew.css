@@ -184,6 +184,29 @@ button.cr-filled:hover .cr-rm, button.cr-filled:focus-visible .cr-rm { border-co
 .cr-hc-film { margin: 0; color: var(--muted); font: 17px/1.3 var(--sans); }
 .cr-hc-clue { margin: 0; color: var(--muted); font: 14px/1.4 var(--sans); }
 .cr-found .cr-poster { opacity: .55; }
+/* "Known for": the anchor's five best-known films (hint 1; free on Easy) */
+.cr-known:empty { display: none; }
+.cr-known { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.cr-known-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 10px 0 0; padding: 0; list-style: none; }
+.cr-kf { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cr-poster.cr-kf-p { width: 100%; height: auto; aspect-ratio: 2 / 3; }
+.cr-kf-t { display: -webkit-box; overflow: hidden; color: var(--text); font: 12px/1.3 var(--sans); -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.cr-kf-y { color: var(--dim); font: 11px/1 var(--mono); }
+.cr-hc-role { margin: 0; color: var(--text); font: 600 17px/1.3 var(--sans); }
+.cr-hc-ini { margin: 0; color: var(--text); font: 500 22px/1.2 var(--mono); letter-spacing: .04em; }
+/* the face hint: a blurred, grayscale headshot (a shape, not a face); the real face once found */
+.cr-sil { position: relative; display: flex; flex: none; width: 64px; height: 64px; overflow: hidden; border-radius: 50%; background: var(--face-bg); }
+.cr-sil img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; filter: grayscale(1) blur(3.5px) contrast(.8); transform: scale(1.1); }
+.cr-sil .cr-face { width: 100%; height: 100%; }
+.cr-sil .cr-face img { filter: none; transform: none; }
+
+/* ---------- levels (free play) ---------- */
+.cr-levels { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 6px 0 8px; }
+.cr-level-l { color: var(--muted); }
+.cr-levels .cr-seg { margin: 0; }
+.cr-seg-b[aria-disabled='true'] { color: var(--dim); cursor: not-allowed; }
+.cr-level-note { max-width: 720px; margin: 0 0 10px; color: var(--muted); font: 13px/1.45 var(--mono); }
+.cr-deals { display: flex; flex-wrap: wrap; gap: 10px; }
 
 /* ---------- buttons, progress ---------- */
 .cr-count { margin: 0; color: var(--muted); font: 12px/1.4 var(--mono); }
