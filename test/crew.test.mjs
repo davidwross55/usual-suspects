@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   WEIGHTS, WELL_KNOWN, FLEX_ROLES, slotsFor, anchorKind, boardRoles, collaborators, rankRole, candidates, placePick,
-  placedRole, pickMessage, mainJob, removePick, swapsLeft, livePoints, scoreCrew, liveTotal, breakdown, connectorsFor,
-  benchmarkPicks, percentOf, nextHint, foundHints, sharedFilms, knownForVotes, wellKnownScore, isWellKnown, quantiles,
+  placedRole, pickMessage, mainJob, isMiss, missPoints, MISS_CAP, livePoints, scoreCrew, liveTotal, breakdown, connectorsFor,
+  benchmarkPicks, franchiseOf, BENCH_PER_COLLECTION, THIN_BENCH, percentOf, nextHint, hintCostAt, sharedFilms, knownForVotes, wellKnownScore, isWellKnown, quantiles,
   below, dailyAnchor, dailyEligible, playAgainAnchor, crewNumber, shareText, resultMeta, CREW_EPOCH, DAILY_MIN_BENCH,
-  SHARE_URL, LEVELS, levelOf, hintPoints, knownFor, initials, TIER1, isTier1, RANK_PER_COLLECTION,
+  SHARE_URL, LEVELS, levelOf, hintPoints, knownFor, closestOf, reconcile, TIER1, isTier1, RANK_PER_COLLECTION,
   POPULAR, gateCounts, playEligible, ineligibleReason, suggestAnchors, MAX_SCORE, sanitizeName, encodeCrew, decodeCrew,
   crewFits, challengeQuery, parseChallenge, challengeText, headToHead,
 } from '../src/crew.js';
 import { crewData, flexCandidates } from '../src/crewData.js';
+import { CONNECTION_LABELS, connectionLabel, connectionLine } from '../src/crewCopy.js';
 
 /* ---------- a small anchor: director 1 ----------
    actors 10-17 (10 in 14 films, 11..15 in 7..3, 16 in 2, 17 in 1); 18 an editor, 19 a producer, 20 a writer;
@@ -63,12 +64,11 @@ for (const [pid, pos] of [[10, 1], [11, 5], [12, 7], [13, 3], [14, 0], [15, 2]])
   picks[r.pos] = pid;
 }
 assert.deepEqual(place(picks, 16), { error: 'full', role: 'Actor', group: 'Actor' });
-const fullMsg = (res, name, kind = 'director', swaps = 2) => pickMessage(res, { name, anchorName: 'Anchor', kind, swaps });
-assert.equal(fullMsg(place(picks, 16), 'Sixteen'), 'Your actor squares are full. Remove someone to add Sixteen.');
-assert.equal(fullMsg({ error: 'full', group: 'Actor' }, 'X', 'actor'), 'Your co-star squares are full. Remove someone to add X.');
-assert.equal(fullMsg({ error: 'full', group: 'Actor' }, 'X', 'director', 0), 'Your actor squares are full, and you have no swaps left.');
-assert.equal(fullMsg({ error: 'full', group: 'Flex' }, 'X'), 'Your Flex crew squares are full. Remove someone to add X.');
-assert.equal(fullMsg({ error: 'full', group: 'Flex' }, 'X', 'actor'), 'Your Flex crew square is full. Remove someone to add X.');
+const fullMsg = (res, name, kind = 'director') => pickMessage(res, { name, anchorName: 'Anchor', kind });
+assert.equal(fullMsg(place(picks, 16), 'Sixteen'), 'Your actor squares are full, so Sixteen can’t join. Picks are locked in. No points off.');
+assert.equal(fullMsg({ error: 'full', group: 'Actor' }, 'X', 'actor'), 'Your co-star squares are full, so X can’t join. Picks are locked in. No points off.');
+assert.equal(fullMsg({ error: 'full', group: 'Flex' }, 'X', 'actor'), 'Your Flex crew square is full, so X can’t join. Picks are locked in. No points off.');
+assert.ok(!isMiss(place(picks, 16)), 'a full square isn’t a miss');
 delete picks[5]; // remove a core square
 assert.deepEqual(place(picks, 16), { pos: 5, role: 'Actor' }, 'the next pick fills the first empty square in order');
 delete picks[1];
@@ -102,28 +102,19 @@ assert.deepEqual(placePick({ slots: aSlots, picks: {}, pid: 11, anchorId: 10, co
 assert.deepEqual(placePick({ slots: aSlots, picks: {}, pid: 1, anchorId: 10, collab: aCollab }), { pos: 6, role: 'Director' }, 'the director goes bottom-left');
 assert.deepEqual(placePick({ slots: aSlots, picks: {}, pid: 30, anchorId: 10, collab: aCollab }), { pos: 8, role: 'Composer' }, 'crew go to the one Flex square');
 
-/* swaps: placing is free; removing uses one; none left, nothing comes off */
-let st = { picks: { 1: 10, 5: 11 }, swapsUsed: 0 };
-assert.equal(swapsLeft(0), LEVELS.standard.swaps);
-assert.equal(LEVELS.standard.swaps, 3);
-assert.deepEqual(removePick(st, 7), { error: 'empty' });
-for (let i = 0; i < 3; i++) {
-  st = removePick(st, 1);
-  assert.ok(!st.error);
-  st.picks = { ...st.picks, 1: 10 }; // placing again is free: no swap used
-}
-assert.equal(st.swapsUsed, 3);
-assert.equal(swapsLeft(st.swapsUsed), 0);
-assert.deepEqual(removePick(st, 1), { error: 'noSwaps' }, 'at 0 swaps, placed people stay');
-assert.deepEqual(removePick({ picks: { 1: 10 }, swapsUsed: 1 }, 1), { picks: {}, swapsUsed: 2 });
-/* levels: Easy has unlimited swaps, Expert one */
-assert.equal(swapsLeft(40, LEVELS.easy), Infinity);
-assert.ok(!removePick({ picks: { 1: 10 }, swapsUsed: 40 }, 1, LEVELS.easy).error, 'Easy: removing never runs out');
-assert.equal(swapsLeft(0, LEVELS.expert), 1);
-assert.deepEqual(removePick({ picks: { 1: 10 }, swapsUsed: 1 }, 1, LEVELS.expert), { error: 'noSwaps' }, 'Expert: one swap');
+/* levels (3d): no swaps; misses and hints by level */
+assert.ok(Object.values(LEVELS).every((L) => !('swaps' in L)), 'no level has swaps');
+assert.deepEqual(Object.values(LEVELS).map((L) => L.miss), [0, 1, 2], 'misses: Easy free, Standard −1, Expert −2');
+assert.deepEqual([0, 1, 2, 3].map((i) => hintCostAt(LEVELS.standard, i)), [1, 2, 3, 3], 'Standard hints −1, −2, −3');
+assert.deepEqual([0, 5].map((i) => hintCostAt(LEVELS.easy, i)), [1, 1], 'Easy hints 1 each');
+assert.equal(MISS_CAP, 6);
+assert.equal(missPoints(4, LEVELS.standard), 4);
+assert.equal(missPoints(9, LEVELS.standard), 6, 'capped at 6');
+assert.equal(missPoints(4, LEVELS.expert), 6, 'Expert: 2 each, capped');
+assert.equal(missPoints(9, LEVELS.easy), 0, 'Easy: no miss penalty');
 assert.equal(levelOf('nope'), LEVELS.standard, 'an unknown level is Standard');
 assert.deepEqual([LEVELS.easy.hintMax, LEVELS.standard.hintMax, LEVELS.expert.hintMax], [Infinity, 3, 1]);
-assert.deepEqual([LEVELS.easy.posters, LEVELS.standard.posters, LEVELS.expert.posters], ['free', 'hint', 'never']);
+assert.deepEqual([LEVELS.easy.posters, LEVELS.standard.posters, LEVELS.expert.posters], [true, false, false], 'the Known for strip: Easy only, free');
 
 /* rejections and their messages */
 assert.deepEqual(place({}, 1), { error: 'anchor' });
@@ -131,6 +122,10 @@ assert.deepEqual(place({ 1: 11 }, 11), { error: 'duplicate' });
 assert.deepEqual(place({}, 77), { error: 'none' });
 const msg = (res, name) => pickMessage(res, { name, anchorName: 'Brian De Palma', kind: 'director' });
 assert.equal(msg(place({}, 77), 'Meryl Streep'), 'Meryl Streep isn’t part of Brian De Palma’s crew. Try someone else.');
+assert.ok(isMiss(place({}, 21, { jobs: new Map([['Casting', 4]]) })), 'credited only off the board (casting): a miss');
+assert.ok(isMiss(place({}, 77)) && !isMiss(place({ 1: 11 }, 11)) && !isMiss(place({}, 1)), 'a miss: no shared project; duplicates and the anchor aren’t');
+assert.equal(pickMessage(place({}, 77), { name: 'X', anchorName: 'Y', kind: 'director', missCost: 1 }), 'X isn’t part of Y’s crew. Try someone else. −1.');
+assert.equal(pickMessage(place({}, 77), { name: 'X', anchorName: 'Y', kind: 'director', capped: true }), 'X isn’t part of Y’s crew. Try someone else. (Misses are capped: no more points off.)');
 assert.deepEqual(place({}, 21, { jobs: new Map([['Casting', 4]]) }), { error: 'otherRole', job: 'casting director' });
 assert.equal(msg(place({}, 21, { jobs: new Map([['Casting', 4]]) }), 'Lynn Stalmaster'), 'Lynn Stalmaster works on Brian De Palma’s films as a casting director, but this crew is actors and crew (composer, cinematographer, editor, writer or producer). Try someone else.');
 assert.equal(msg(place({}, 22, { jobs: new Map([['Executive Producer', 3], ['Sound', 1]]) }), 'Exec'), 'Exec works on Brian De Palma’s films as an executive producer, but this crew is actors and crew (composer, cinematographer, editor, writer or producer). Try someone else.', 'an executive producer is not a producer credit');
@@ -142,10 +137,10 @@ assert.ok(!/vote|short|documentar/i.test([msg(place({}, 77), 'X'), msg({ error: 
 
 /* search results: no connection info (no counts, and known-for titles from the anchor's films are left out) */
 const hit = { name: 'Al Pacino', dept: 'Acting', known: ['Heat', 'The Godfather'], knownFor: [{ id: 949, media: 'movie', title: 'Heat' }, { id: 238, media: 'movie', title: 'The Godfather' }] };
-assert.equal(resultMeta(hit, new Set([949])), 'Acting · The Godfather');
-assert.equal(resultMeta(hit, new Set()), 'Acting · Heat, The Godfather');
+assert.equal(resultMeta(hit, new Set([949])), 'Actor · The Godfather');
+assert.equal(resultMeta(hit, new Set()), 'Actor · Heat', 'one line: the role and one known-for title');
 assert.ok(!/\d/.test(resultMeta(hit, new Set([949]))), 'never a number');
-assert.equal(resultMeta({ ...hit, knownFor: [{ id: 949, media: 'tv', title: 'Heat' }] }, new Set([949])), 'Acting · Heat', 'a TV id is not a film id');
+assert.equal(resultMeta({ ...hit, knownFor: [{ id: 949, media: 'tv', title: 'Heat' }] }, new Set([949])), 'Actor · Heat', 'a TV id is not a film id');
 
 /* benchmark candidates: 2+ films in the role; actors billed in the top 10 on one; composers by score credits only */
 assert.deepEqual(rankRole(collab, 'Actor', names).slice(0, 3).map((p) => p.id), [10, 11, 12]);
@@ -177,16 +172,20 @@ assert.ok(isWellKnown(classicStar, 'Actor') && !isWellKnown(modernPeer, 'Actor')
 assert.equal(WELL_KNOWN.threshold.Actor, 0.6);
 
 /* daily eligibility and the built data */
-/* the quality gate (actor anchors): 6+ well-known co-stars, a well-known director, a benchmark crew of 45+ points */
-assert.equal(DAILY_MIN_BENCH, 45);
-assert.ok(dailyEligible({ actors: 6, directors: 1, bench: 45 }));
+/* the quality gate (actor anchors): 6+ well-known co-stars, a well-known director, a benchmark crew of 40+ points
+   (3d; under 45 is "thin" in the build report) */
+assert.equal(DAILY_MIN_BENCH, 40);
+assert.equal(THIN_BENCH, 45);
+assert.ok(dailyEligible({ actors: 6, directors: 1, bench: 40 }));
+assert.ok(!dailyEligible({ actors: 6, directors: 1, bench: 39 }));
 assert.ok(!dailyEligible({ actors: 5, directors: 2, bench: 80 }), 'too few well-known co-stars');
 assert.ok(!dailyEligible({ actors: 12, directors: 0, bench: 80 }), 'no well-known director with 2+ films together');
-assert.ok(!dailyEligible({ actors: 12, directors: 1, bench: 44 }), 'a benchmark under 45: "keeps working with" isn’t true enough');
+assert.ok(dailyEligible({ actors: 12, directors: 1, bench: 44 }), 'a 44-point benchmark is eligible now (thin)');
 assert.ok(dailyEligible({ actors: 6, bench: 45 }, 'director'), 'director anchors (free play deal) need no director');
 assert.ok(isTier1(TIER1) && !isTier1(TIER1 - 0.01), 'Tier 1: a well-known score at or above the cutoff');
 const data = JSON.parse(readFileSync(new URL('../src/crewData.json', import.meta.url)));
-assert.ok(data.daily.length >= 60, 'the daily list is built: 60+ actors');
+assert.ok(data.daily.length >= 100, 'the daily list is built: 100+ actors at the 40-point gate');
+for (const [id, who] of [[500, 'Tom Cruise'], [6193, 'Leonardo DiCaprio'], [5064, 'Meryl Streep']]) assert.ok(data.daily.some((d) => d.id === id), who + ' is a daily anchor at 40');
 assert.ok(data.daily.every((d) => d.bench >= DAILY_MIN_BENCH), 'every daily anchor passes the gate');
 for (const [id, who] of [[380, 'Robert De Niro'], [31, 'Tom Hanks'], [1532, 'Bill Murray']]) assert.ok(data.daily.some((d) => d.id === id), who + ' is a daily anchor');
 assert.ok(!data.daily.some((d) => d.id === 638), 'the daily is actors now: no Michael Mann');
@@ -233,12 +232,31 @@ assert.equal(scoreCrew({ slots, picks: { 1: 17 }, collab, hintPoints: 6 }).total
 assert.equal(liveTotal(hinted), hinted.total - WEIGHTS.deepCut, 'the deep cut (16) waits for the results');
 assert.equal(liveTotal(scoreCrew({ slots, picks: { 1: 17 }, collab, hintPoints: 6 })), 0);
 /* the results breakdown in plain words */
-assert.deepEqual(breakdown(hinted).map((b) => b.text), ['Films together +' + (10 + 7 + 2 + 6 + 1 + 10), 'Crossovers +4', 'Deep cuts +2', 'Hints −4']);
+assert.deepEqual(breakdown(hinted).map((b) => b.text), ['Films together +' + (10 + 7 + 2 + 6 + 1 + 10), 'Crossovers +4', 'Deep cuts +2', 'Hints −4', 'Misses 0']);
+const missedRes = scoreCrew({ slots, picks: crew, collab, topActors: top, shared, hintPoints: 4, missPoints: 3 });
+assert.equal(missedRes.total, hinted.total - 3, 'misses cost what they cost');
+assert.equal(breakdown(missedRes).reduce((s, b) => s + b.value, 0), missedRes.total, 'the rows still add up');
+assert.equal(liveTotal(missedRes), liveTotal(hinted) - 3, 'the live total counts misses');
+assert.equal(scoreCrew({ slots, picks: { 1: 17 }, collab, missPoints: 6 }).total, 0, 'never below 0');
 assert.equal(breakdown(hinted).reduce((s, b) => s + b.value, 0), hinted.total, 'the rows add up to the total');
 
 /* benchmark: per square the next well-known person in that role, no one twice */
 const bench = benchmarkPicks(slots, { Actor: [10, 11, 12, 13, 14, 15, 16], Flex: [30] });
 assert.deepEqual(slots.map((s) => bench[s.pos]), [10, 11, 12, 13, 14, 15, 30, null], 'core actors first, then extras; Flex from the Flex list; an empty square stays empty');
+/* the benchmark takes at most BENCH_PER_COLLECTION franchise regulars (most of their films in one collection) */
+{
+  const fr = (pid) => ({ 10: 'mi', 11: 'mi', 12: 'mi', 13: null }[pid] ?? null);
+  const b = benchmarkPicks(slots, { Actor: [10, 11, 12, 13, 14, 15, 16] }, null, fr);
+  assert.equal(BENCH_PER_COLLECTION, 2);
+  assert.deepEqual(slots.slice(0, 6).map((s) => b[s.pos]), [10, 11, 13, 14, 15, 16], 'a third regular from the same franchise is skipped');
+  const fa = { id: 1, films: films.map((f, i) => ({ ...f, collection: i < 8 ? 9 : null })) };
+  const fcol = collaborators(fa);
+  const of = franchiseOf(fa, fcol);
+  assert.equal(of(11), 9, '7 films, all in collection 9: a franchise regular');
+  assert.equal(of(10), 9, '8 of 14 in one collection: more than half');
+  assert.equal(of(17), 9);
+  assert.equal(franchiseOf({ films: films.map((f, i) => ({ ...f, collection: i < 7 ? 9 : null })) }, collab)(10), null, '7 of 14 is not more than half');
+}
 assert.deepEqual(flexCandidates(collab, names).map((c) => [c.id, c.role]), [[30, 'Composer'], [40, 'Cinematographer'], [20, 'Writer']], 'Flex candidates: 2+ films in a crew role, each in their best role (composers by score credits)');
 const fourOnly = scoreCrew({ slots, picks: { 1: 10, 5: 11, 7: 12, 3: 13 }, collab, topActors: top });
 const full = scoreCrew({ slots, picks: bench, collab, topActors: top });
@@ -246,43 +264,55 @@ assert.ok(percentOf(fourOnly.total, full.total) < 100, 'the percent compares wit
 assert.equal(percentOf(50, 40), 125);
 assert.equal(percentOf(0, 0), 100);
 
-/* hints, by level: Standard = posters (−1), then a collaborator's role and a film (−2), then their initials and a
-   blurred photo (−2); one-way, cumulative, never a name */
+/* hints (3d): one film each, never a person; a film with 2+ of the strongest crew still unplaced (else 1); Standard
+   and Expert least known first, Easy best known first */
 const filmsOf = (pid, role) => sharedFilms(anchor, pid, role);
 assert.equal(filmsOf(11, 'Actor')[0].id, 106, 'most-voted shared film first');
-const targets = [{ pid: 10, role: 'Actor' }, { pid: 30, role: 'Composer' }, { pid: 11, role: 'Actor' }, { pid: 12, role: 'Actor' }];
-const whoIs = (pid) => ({ name: names.get(pid), photo: '/p' + pid + '.jpg' });
-const ask = (level, hints, picked = [10]) => nextHint({ level, targets, picked: new Set(picked), hints, filmsOf, who: whoIs });
+const benchCrew = [10, 11, 12, 30];
+const ask = (level, hints, picked = [10]) => nextHint({ level, anchor, crew: benchCrew, picked: new Set(picked), hints });
 const s1 = ask(LEVELS.standard, []);
-assert.deepEqual(s1, { type: 'posters', cost: 1 }, 'Standard hint 1: the Known for posters, 1 point');
+assert.deepEqual(Object.keys(s1).sort(), ['cost', 'film', 'type']);
+assert.deepEqual(Object.keys(s1.film).sort(), ['id', 'poster', 'title', 'year'], 'a film: poster, title, year; nothing else');
+assert.equal(s1.cost, 1);
+/* films with 2+ unplaced crew (11, 12, 30): 100..105 (11 in 0..6, 12 in 0..5, 30 everywhere); least known = fewest votes = 100 */
+assert.equal(s1.film.id, 100, 'Standard: least known first among films with 2+ unplaced crew');
 const s2 = ask(LEVELS.standard, [s1]);
-assert.equal(s2.type, 'film');
-assert.equal(s2.target, 30, 'skips a collaborator already picked (10)');
-assert.equal(s2.role, 'Composer', 'reveals the role');
-assert.equal(s2.cost, 2);
-assert.deepEqual(Object.keys(s2.film).sort(), ['id', 'poster', 'title', 'year'], 'and one film, never a name');
-assert.ok(![...Object.values(s2), ...Object.values(s2.film)].includes(names.get(30)), 'no name anywhere in the hint');
 const s3 = ask(LEVELS.standard, [s1, s2]);
-assert.deepEqual([s3.type, s3.target, s3.initials, s3.photo, s3.cost], ['face', 30, 'C.', '/p30.jpg', 2], 'hint 3: the same person’s initials and photo');
+assert.deepEqual([s2.film.id, s3.film.id, s2.cost, s3.cost], [101, 102, 2, 3], 'then the next least known; −2, −3');
 assert.equal(ask(LEVELS.standard, [s1, s2, s3]), null, 'Standard: 3 hints at most');
-assert.equal(hintPoints([s1, s2, s3]), 5, '1 + 2 + 2');
-assert.equal(ask(LEVELS.standard, [s1, s2], [10, 30]).target, 11, 'the person was picked after hint 2: hint 3 moves on');
-assert.equal(ask(LEVELS.standard, [s1, s2], [10, 30]).type, 'film');
+assert.equal(hintPoints([s1, s2, s3]), 6);
+assert.equal(ask(LEVELS.standard, [], [10, 11, 12]).film.id, 100, 'one unplaced (30): films with 1');
+assert.equal(ask(LEVELS.standard, [], [10, 11, 12, 30]), null, 'everyone placed: no film to hint');
 const e1 = ask(LEVELS.expert, []);
-assert.deepEqual([e1.type, e1.cost], ['film', 2], 'Expert: no posters; the one hint is a role and a film');
-assert.equal(ask(LEVELS.expert, [e1]), null, 'Expert: one hint');
-let easy = [];
-for (let k = 0; k < 20; k++) {
+assert.deepEqual([e1.film.id, e1.cost], [100, 1], 'Expert: one hint');
+assert.equal(ask(LEVELS.expert, [e1]), null);
+const easy = [];
+for (let k = 0; k < 40; k++) {
   const h = ask(LEVELS.easy, easy);
   if (!h) break;
   easy.push(h);
 }
-assert.deepEqual(easy.map((h) => h.type + h.target), ['film30', 'face30', 'film11', 'face11', 'film12', 'face12'], 'Easy: posters are free (no hint), then as many hints as there are collaborators to hint');
+assert.equal(easy[0].film.id, 106, 'Easy: best known first (among films with 2+ unplaced crew: 100..106 has 11 and 30)');
 assert.ok(easy.every((h) => h.cost === 1), 'Easy: 1 point each');
-assert.notEqual(easy[2].film.id, easy[0].film.id, 'a film no earlier hint showed');
-assert.deepEqual(foundHints([s1, s2, s3], { 1: 10, 6: 30 }), [false, true, true], 'a hint is found once its person is picked; posters never are');
-assert.equal(initials('Robert De Niro'), 'R. D. N.');
-assert.equal(initials('Zendaya'), 'Z.');
+assert.equal(new Set(easy.map((h) => h.film.id)).size, easy.length, 'never the same film twice');
+assert.equal(easy.length, 14, 'Easy keeps going while films are left');
+const text0 = JSON.stringify(easy);
+assert.ok(![...names.values()].some((n) => text0.includes('"' + n + '"')), 'no names in any hint');
+
+/* connection labels and the closest collaborator */
+assert.deepEqual([1, 2, 3, 4, 6, 7, 9, 10, 25].map(connectionLabel), ['One-off', 'Repeat', 'Repeat', 'Regular', 'Regular', 'Go-to', 'Go-to', 'Longtime partner', 'Longtime partner']);
+assert.equal(connectionLine(7), '7 films · Go-to');
+assert.equal(connectionLine(1), '1 film · One-off');
+assert.equal(CONNECTION_LABELS.length, 5);
+const cl = closestOf(collab, slots);
+assert.deepEqual([[...cl.ids].sort(), cl.films], [[10, 30, 40], 14], 'the most films across all roles; ties share it');
+assert.deepEqual([...closestOf(collab, slotsFor('director').filter((s) => s.group === 'Actor')).ids], [10], 'only people who can fill a square on this board');
+
+/* the head-to-head reconciles: rows + crossovers − hints − misses, or the total as shared */
+assert.deepEqual(reconcile({ squares: 30, crossovers: 4, hints: 3, misses: 1, shared: 30 }), { known: true, total: 30, gap: 0 });
+assert.deepEqual(reconcile({ squares: 30, crossovers: 4, hints: 3, misses: 1, shared: 40 }), { known: true, total: 30, gap: 10 }, 'an edited score shows as a gap');
+assert.deepEqual(reconcile({ squares: 30, crossovers: 4, shared: 31 }), { known: false, gap: -3 }, 'an older link: hints and misses unknown');
+assert.equal(reconcile({ squares: 2, crossovers: 0, hints: 3, misses: 6, shared: 0 }).total, 0, 'never below 0');
 assert.deepEqual(knownFor(anchor).map((f) => f.id), [113, 112, 111, 110, 109], 'Known for: the five most-voted films');
 assert.deepEqual(knownFor({ films: films.map((f) => ({ ...f, collection: f.id >= 112 ? 5 : null })) }).map((f) => f.id), [113, 111, 110, 109, 108], 'one film per collection');
 
@@ -360,8 +390,8 @@ const two = { ...idx, films: [idx.films[0], { ...idx.films[0], id: 901 }] };
 const wk = await D.wellKnownRanked(two, collaborators(two), { decades: { 2000: 1000 }, roles: { Actor: { pop: lin(0, 10), kv: lin(0, 40) } } }, { Actor: 1 });
 assert.deepEqual(wk.ranked.Actor, [2], 'the billed, popular lead is well-known');
 
-/* share: no names; squares only (amber center, purple 3+, dark under 3 or empty); crossovers, swaps, hints; the link */
-const text = shareText({ number: 12, total: hinted.total, percent: 84, result: hinted, hints: 2, swaps: 1 });
+/* share: no names; squares only (amber center, purple 3+, dark under 3 or empty); crossovers, misses, hints; the link */
+const text = shareText({ number: 12, total: hinted.total, percent: 84, result: hinted, hints: 2, misses: 1 });
 const lines = text.split('\n');
 assert.deepEqual(lines, [
   'Usual Suspects Crew #12 · Standard',
@@ -369,7 +399,7 @@ assert.deepEqual(lines, [
   '⬛🟪⬛', // 17 (1 film), 10 (+10), empty
   '🟪🟧🟪', // 12 (+6), score, 11 (+7)
   '🟪🟪⬛', // 30 (+10), 16 (2 films + deep cut = 4), empty
-  'Crossovers 4 · Swaps 1 · Hints 2',
+  'Crossovers 4 · Misses 1 · Hints 2',
   SHARE_URL,
 ]);
 assert.equal(SHARE_URL, 'https://usualsuspects-film.vercel.app/#/crew');
@@ -444,7 +474,16 @@ assert.equal(playAgainAnchor(pool, { daily: 1 }, () => 0.99).id, 4);
   /* the link round trip */
   const q = challengeQuery({ a: 1231, l: 'standard', s: 57, p: 86, c: code, n: ' Ana ', d: '2026-12-28' });
   assert.equal(q, 'a=1231&l=standard&s=57&p=86&c=a.b.c.d.e&n=Ana&d=2026-12-28');
-  assert.deepEqual(parseChallenge(q, today), { ok: true, anchorId: 1231, level: 'standard', score: 57, percent: 86, crew: code, name: 'Ana', date: '2026-12-28' });
+  assert.deepEqual(parseChallenge(q, today), { ok: true, anchorId: 1231, level: 'standard', score: 57, percent: 86, crew: code, hints: null, misses: null, name: 'Ana', date: '2026-12-28' }, 'a link made before 3d (no h, m) still opens');
+  /* 3d links carry hint and miss points */
+  const q3 = challengeQuery({ a: 1231, l: 'standard', s: 50, p: 80, c: code, h: 3, m: 2, n: 'Ana' });
+  assert.equal(q3, 'a=1231&l=standard&s=50&p=80&c=a.b.c.d.e&h=3&m=2&n=Ana');
+  assert.deepEqual([parseChallenge(q3, today).hints, parseChallenge(q3, today).misses], [3, 2]);
+  assert.equal(parseChallenge(q3.replace('m=2', 'm=7'), today).why, 'misses', 'misses over the cap');
+  assert.equal(parseChallenge(q3.replace('h=3', 'h=x'), today).why, 'hints');
+  /* the real 3c link from the last round's screenshots */
+  const old3c = parseChallenge('a=1231&l=standard&s=26&p=46&c=y9.18kb.30h.34.y5&n=Ana', today);
+  assert.ok(old3c.ok && old3c.hints === null && old3c.score === 26);
   const free = parseChallenge('a=380&l=expert&s=40&p=55', today);
   assert.equal(free.ok && free.level, 'expert');
   assert.equal(free.name, '');

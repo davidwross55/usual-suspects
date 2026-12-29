@@ -13,7 +13,7 @@
  * 10-20 calls, the same ones scoring needs later.
  */
 import { filmRoles, isCountedCast, isCountedCrew, isShort, KEY_JOBS } from './pairings.js';
-import { WEIGHTS, FLEX_ROLES, candidates, knownForVotes, wellKnownScore, isWellKnown } from './crew.js';
+import { WEIGHTS, FLEX_ROLES, BENCH_PER_COLLECTION, candidates, franchiseOf, knownForVotes, wellKnownScore, isWellKnown } from './crew.js';
 
 export const MIN_VOTES = 50;
 const MAX_CHECK = 40; // candidates read per role at most
@@ -147,23 +147,41 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
   const pairGetter = (map) => (a, b) => map.get(Math.min(a, b) + '-' + Math.max(a, b)) || [];
 
   /*
-   * The anchor's well-known collaborators per role, best first (the benchmark, deep cuts and hint targets):
-   * candidates() in rank order, each scored with wellKnownScore against ref (crewData.json's wellKnown), checked in
-   * order until `need[role]` pass (and no one left ties the last of them) or MAX_CHECK candidates have been read.
-   * Order: films together in the role (at most RANK_PER_COLLECTION per collection), then the well-known score (a tie
-   * goes to the more recognizable person). Returns { [role]: [pid, …] } and the
-   * scores (Map pid -> score) for reporting.
+   * The anchor's well-known collaborators per role, best first. candidates() are read in order of REAL films together
+   * in the role (then the franchise-capped count), each scored with wellKnownScore against ref (crewData.json's
+   * wellKnown), until `need[role]` pass, counting at most BENCH_PER_COLLECTION franchise regulars per collection (and
+   * no one left ties the last of them), or MAX_CHECK candidates have been read. Returns two orders of the same people:
+   *   real: real films together in the role, then the well-known score (the benchmark: benchmarkPicks);
+   *   ranked: at most RANK_PER_COLLECTION films per collection, then the score (hint targets' order, deep cuts, gate);
+   * and the scores (Map "pid:role" -> score) for reporting.
    */
   async function wellKnownRanked(anchor, collab, ref, need) {
     const out = {};
+    const real = {};
     const scores = new Map();
+    const franchise = franchiseOf(anchor, collab);
     await Promise.all(Object.keys(need).map(async (role) => {
       /* Flex crew: every flex role's candidates, each person in the role they have the most films in */
-      const list = role === 'Flex' ? flexCandidates(collab, anchor.names) : candidates(collab, role, anchor.names).map((c) => ({ ...c, role }));
+      const list = (role === 'Flex' ? flexCandidates(collab, anchor.names) : candidates(collab, role, anchor.names).map((c) => ({ ...c, role })))
+        .map((p) => ({ ...p, real: collab.get(p.id).roles.get(p.role === 'Composer' ? 'Score' : p.role) || 0 }))
+        .sort((a, b) => b.real - a.real || b.inRole - a.inRole || b.projects - a.projects || a.name.localeCompare(b.name));
       const ok = [];
+      /* the people that count toward `need`: at most BENCH_PER_COLLECTION per franchise */
+      const counted = () => {
+        const per = new Map();
+        return ok.filter((p) => {
+          const f = franchise(p.id);
+          if (f == null) return true;
+          per.set(f, (per.get(f) || 0) + 1);
+          return per.get(f) <= BENCH_PER_COLLECTION;
+        });
+      };
       /* keep reading past `need` while the next candidate ties the last one needed on films in the role, so a tie
          goes to the better-known person */
-      const more = (i) => ok.length < need[role] || (list[i] && list[i].inRole >= ok[need[role] - 1].inRole);
+      const more = (i) => {
+        const c = counted();
+        return c.length < need[role] || (list[i] && list[i].real >= c[need[role] - 1].real);
+      };
       for (let i = 0; i < Math.min(list.length, MAX_CHECK) && more(i); i += concurrency) {
         const batch = list.slice(i, i + concurrency);
         const res = await Promise.all(batch.map(async (p) => {
@@ -179,9 +197,11 @@ export function crewData(api, { today = new Date().toISOString().slice(0, 10), c
           if (isWellKnown(res[k], p.role)) ok.push(p);
         });
       }
-      out[role] = ok.sort((a, b) => b.inRole - a.inRole || scores.get(b.id + ':' + role) - scores.get(a.id + ':' + role)).map((p) => p.id);
+      const sc = (p) => scores.get(p.id + ':' + role);
+      out[role] = [...ok].sort((a, b) => b.inRole - a.inRole || sc(b) - sc(a)).map((p) => p.id);
+      real[role] = [...ok].sort((a, b) => b.real - a.real || b.inRole - a.inRole || sc(b) - sc(a)).map((p) => p.id);
     }));
-    return { ranked: out, scores };
+    return { ranked: out, real, franchise, scores };
   }
 
   return { personFilms, anchorIndex, crossovers, pairGetter, wellKnownRanked, person };

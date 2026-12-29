@@ -15,10 +15,10 @@
  *   of TMDB popularity and of known-for votes.
  * - daily: the ACTORS the daily game may deal (the puzzle quality gate, dailyEligible in src/crew.js): a Tier 1
  *   well-known score (isTier1: household names), 6+ WELL-KNOWN co-star candidates, 1+ well-known director with 2+
- *   films together, and a benchmark crew (the actor board) worth DAILY_MIN_BENCH (45)+ points, scored exactly as the
+ *   films together, and a benchmark crew (the actor board) worth DAILY_MIN_BENCH (40)+ points (under THIN_BENCH, 45, flagged "thin" in the report), scored exactly as the
  *   page scores it (wellKnownRanked, benchmarkPicks, crossovers, scoreCrew); plus a TMDB photo. ACTORS are names,
  *   resolved like the directors (Acting department first).
- * - directors: the directors that pass the same gate on the director board (6+ well-known actors, 45+ points, 5+
+ * - directors: the directors that pass the same gate on the director board (6+ well-known actors, 40+ points, 5+
  *   counted films directed), for free play's "Deal me a random director".
  * Set CREW_REPORT=/path/file.json to also write every actor's benchmark crew, slot by slot, and CREW_CACHE=/dir to keep
  * TMDB responses on disk between runs (both for tuning).
@@ -30,7 +30,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crewData } from '../src/crewData.js';
-import { collaborators, candidates, rankRole, dailyEligible, knownForVotes, quantiles, wellKnownScore, isWellKnown, WELL_KNOWN, slotsFor, benchmarkPicks, gateCounts, benchNeed, scoreCrew, placedRole, DAILY_MIN_BENCH, TIER1, isTier1, WEIGHTS } from '../src/crew.js';
+import { collaborators, candidates, rankRole, dailyEligible, knownForVotes, quantiles, wellKnownScore, isWellKnown, WELL_KNOWN, slotsFor, benchmarkPicks, gateCounts, benchNeed, scoreCrew, placedRole, DAILY_MIN_BENCH, THIN_BENCH, TIER1, isTier1, WEIGHTS } from '../src/crew.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'src/crewData.json');
@@ -246,8 +246,8 @@ for (const { dept, anchor, lists } of anchors) {
   if (dept !== 'Directing') continue;
   const collab = collaborators(anchor);
   const actors = lists.Actor.filter((id) => isWellKnown(score(id, 'Actor'), 'Actor')).length;
-  const { ranked } = await data.wellKnownRanked(anchor, collab, wellKnown, benchNeed(dSlots));
-  const picks = benchmarkPicks(dSlots, ranked, collab);
+  const { ranked, real, franchise } = await data.wellKnownRanked(anchor, collab, wellKnown, benchNeed(dSlots));
+  const picks = benchmarkPicks(dSlots, real, collab, franchise);
   const shared = data.pairGetter(await data.crossovers(Object.values(picks), anchor));
   const bench = scoreCrew({ slots: dSlots, picks, collab, topActors: ranked.Actor, shared }).total;
   const directed = anchor.films.filter((f) => f.people.get(anchor.id).has('Director')).length;
@@ -256,7 +256,7 @@ for (const { dept, anchor, lists } of anchors) {
   report.push({ director: anchor.name, directed, actors, bench, ok: ok ? 'yes' : '' });
 }
 
-/* 4. the daily gate, actors: Tier 1, 6+ well-known co-stars, a well-known director, a 45+ benchmark (actor board) */
+/* 4. the daily gate, actors: Tier 1, 6+ well-known co-stars, a well-known director, a 40+ benchmark (actor board) */
 const daily = [];
 const aReport = [];
 const details = [];
@@ -269,8 +269,8 @@ for (const a of anchors) {
   const tier = wellKnownScore({ pop: anchor.pops.get(anchor.id) || 0, kv: knownForVotes(mc, 'Actor', decades, TODAY) }, 'Actor', wellKnown);
   tierScores.push(tier);
   const collab = collaborators(anchor);
-  const { ranked } = await data.wellKnownRanked(anchor, collab, wellKnown, benchNeed(aSlots));
-  const picks = benchmarkPicks(aSlots, ranked, collab);
+  const { ranked, real, franchise } = await data.wellKnownRanked(anchor, collab, wellKnown, benchNeed(aSlots));
+  const picks = benchmarkPicks(aSlots, real, collab, franchise);
   const shared = data.pairGetter(await data.crossovers(Object.values(picks), anchor));
   const res = scoreCrew({ slots: aSlots, picks, collab, topActors: ranked.Actor, shared });
   const { actors, directors: dirs } = gateCounts(aSlots, collab, ranked); // the same count as free play's gate
@@ -281,10 +281,11 @@ for (const a of anchors) {
     res.total < DAILY_MIN_BENCH && 'benchmark ' + res.total,
     !anchor.photo && 'no photo',
   ].filter(Boolean);
+  const thin = !why.length && res.total < THIN_BENCH; // eligible, but under the old 45-point gate
   if (!why.length) daily.push({ id: anchor.id, name: anchor.name, bench: res.total });
-  aReport.push({ actor: anchor.name, tier: +tier.toFixed(3), films: anchor.films.length, actors, dirs, bench: res.total, ok: why.length ? '' : 'daily', why: why.join('; ') });
+  aReport.push({ actor: anchor.name, tier: +tier.toFixed(3), films: anchor.films.length, actors, dirs, bench: res.total, ok: why.length ? '' : thin ? 'daily (thin)' : 'daily', why: why.join('; ') });
   details.push({
-    name: anchor.name, tier: +tier.toFixed(3), bench: res.total, ok: !why.length, why,
+    name: anchor.name, tier: +tier.toFixed(3), bench: res.total, ok: !why.length, thin, why,
     slots: aSlots.map((s) => {
       const r = res.slots.find((x) => x.pos === s.pos);
       const pid = r.pid;
@@ -303,6 +304,7 @@ console.log('decade medians', JSON.stringify(decades));
 console.log('Tier 1 cutoff', TIER1, '- candidates at or above:', tierScores.filter(isTier1).length, 'of', tierScores.length);
 console.log('directors eligible (free play deal):', directors.length, 'of', report.length);
 console.log('DAILY (actors) eligible:', daily.length, 'of', aReport.length);
+console.log('thin (benchmark under ' + THIN_BENCH + '):', aReport.filter((r) => r.ok === 'daily (thin)').map((r) => r.actor + ' ' + r.bench).join(', '));
 console.log('daily:', daily.map((d) => d.name).sort().join(', '));
 console.log('fell out:\n' + aReport.filter((r) => !r.ok).map((r) => '  ' + r.actor + ': ' + r.why).join('\n'));
 if (notFound.length) console.log('not found:', notFound.join(', '));
